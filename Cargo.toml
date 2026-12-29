@@ -1,0 +1,30 @@
+[package]
+name = "felix-app"
+version = "0.7.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[dependencies]
+resvg = { version = "0.51", default-features = false, features = ["text", "raster-images", "fontdb", "memmap-fonts"] }
+png = "0.18"
+ttf-parser = "0.25"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+rusqlite = { version = "0.40", features = ["bundled"] }
+libc = "0.2"
+
+[target.'cfg(all(target_os = "linux", target_arch = "arm"))'.dependencies]
+slint = { version = "=1.18.1", default-features = false, features = ["compat-1-2", "std", "renderer-software"] }
+slint-backend-kindle = "0.7.1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = false
