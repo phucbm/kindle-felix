@@ -78,7 +78,7 @@ pub fn tidy(title: &str, author: &str) -> String {
 }
 
 /// A quotation mark around the whole highlight goes: the note draws its own.
-fn bare(t: &str) -> String {
+pub fn bare(t: &str) -> String {
     for (a, b) in [('“', '”'), ('"', '"'), ('«', '»'), ('「', '」'), ('‘', '’')] {
         if let Some(x) = t.strip_prefix(a).and_then(|x| x.strip_suffix(b)) && !x.contains([a, b]) { return x.trim().into() }
     }
@@ -86,20 +86,13 @@ fn bare(t: &str) -> String {
 }
 
 /// Every entry of "My Clippings.txt" that Felix let through, newest first.
-fn clippings(p: &Place) -> Vec<Quote> {
+pub fn clippings(p: &Place) -> Vec<Quote> {
     let allowed: HashSet<String> = ahead::lines(p, "answer").iter().filter_map(|l| l.strip_prefix("clip ").map(String::from)).collect();
     if allowed.is_empty() { return vec![] }
-    let all = String::from_utf8_lossy(&std::fs::read(&p.clippings).unwrap_or_default()).replace(['\u{feff}', '\r'], "");
     let mut had = HashSet::new();
-    all.split("==========").collect::<Vec<_>>().into_iter().rev().filter_map(|e| {
-        let mut l = e.trim_start_matches('\n').splitn(3, '\n');
-        let (head, _, text) = (l.next()?.trim(), l.next()?, l.next()?);
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let mark = ahead::mark(&text);
-        if !allowed.contains(&mark) || !had.insert(mark.clone()) { return None }
-        // "Title (Writer, Anna)": the last brackets.
-        let (title, author) = match head.strip_suffix(')').and_then(|h| h.rfind(" (").map(|i| (&h[..i], &h[i + 2..]))) { Some((t, a)) => (t, data::author(a)), None => (head, String::new()) };
-        Some(Quote { text: bare(&text), book: title.into(), author, mark })
+    crate::clips::all(p).into_iter().filter_map(|c| {
+        let mark = ahead::mark(&c.text);
+        (allowed.contains(&mark) && had.insert(mark.clone())).then(|| Quote { text: bare(&c.text), book: c.book, author: c.author, mark })
     }).collect()
 }
 

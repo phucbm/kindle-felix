@@ -1,11 +1,13 @@
 //! What there is to show: from the Kindle's own files (only read), and what Felix sent.
 use crate::book::{Entry, Looked};
 use crate::days::{self, Zone};
-use crate::designs::{Book, Card, Month, Year};
+use crate::ahead;
+use crate::book::hex;
+use crate::designs::{Card, Mark, Now, Rolling, WEEKS};
 use crate::settings::Settings;
-use crate::reading::Note;
+use crate::reading::{self, Note, tidy};
 use rusqlite::{Connection, OpenFlags};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub struct Place {
@@ -43,6 +45,7 @@ fn key(l: &Lookup) -> String { format!("{}:{}", l.lang.split('-').next().unwrap_
 pub struct Word { pub key: String, pub word: String, last: usize }
 
 /// The newest lookup's time, to see whether anything is new.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn newest(p: &Place) -> i64 {
     open(&p.vocab).and_then(|c| c.query_row("select coalesce(max(timestamp),0) from LOOKUPS", [], |r| r.get(0)).ok()).unwrap_or(0)
 }
@@ -72,7 +75,6 @@ pub fn entries(p: &Place, most: u32) -> Vec<Entry> {
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default()
 }
-fn book_list(p: &Place) -> Vec<Book> { entries(p, 200).into_iter().map(|e| Book { title: e.title, author: e.author, percent: e.percent as u32 }).collect() }
 /// The book being read.
 pub fn last_opened(p: &Place) -> Option<Entry> { entries(p, 1).pop() }
 /// Every book there, to count which can be read.
@@ -91,14 +93,20 @@ pub fn looked_in(p: &Place, e: &Entry) -> Vec<Looked> {
     q.query_map([&e.key, &e.title], |r| Ok(Looked { time: r.get(0)?, at: r.get::<_, String>(1)?.parse().ok(), word: r.get(2)?, sentence: r.get(3)? })).map(|rows| rows.flatten().collect()).unwrap_or_default()
 }
 
+/// How many different words were looked up in it.
+fn looked_count(p: &Place, e: &Entry) -> u32 {
+    open(&p.vocab).and_then(|c| c.query_row("select count(distinct l.word_key) from LOOKUPS l join BOOK_INFO b on b.id=l.book_key where b.asin=?1 or coalesce(b.asin,'')='' and b.title=?2", [&e.key, &e.title], |r| r.get(0)).ok()).unwrap_or(0)
+}
+
 fn unhex(s: &str) -> String {
     let b: Vec<u8> = (0..s.len() / 2).filter_map(|i| u8::from_str_radix(s.get(i * 2..i * 2 + 2)?, 16).ok()).collect();
     String::from_utf8_lossy(&b).into_owned()
 }
 
-/// What Felix's last answer said: Vietnamese meanings, books finished this year, words learned.
+struct Done { day: i64, key: String, title: String }
+/// What Felix's last answer said: Vietnamese meanings, books finished in the last 12 months, words learned.
 #[derive(Default)]
-struct Known { words: HashMap<String, String>, finished: Vec<String>, learned: u32 }
+struct Known { words: HashMap<String, String>, done: Vec<Done>, learned: u32 }
 fn known(p: &Place) -> Known {
     let mut out = Known::default();
     for l in std::fs::read_to_string(p.state("answer")).unwrap_or_default().lines() {
@@ -107,20 +115,34 @@ fn known(p: &Place) -> Known {
             // A studied word's own meaning goes before the one the AI gave.
             ["word", k, meaning, _, _] if meaning != "-" => { out.words.insert(unhex(k), unhex(meaning)); }
             ["gloss", k, _, vi] => { out.words.entry(unhex(k)).or_insert(unhex(vi)); }
-            ["finished", t] => out.finished.push(unhex(t)),
+            ["done", d, k, t] => if let Some(day) = days::parse(d) { out.done.push(Done { day, key: k.into(), title: unhex(t) }) },
             ["learned", n] => out.learned = n.parse().unwrap_or(0),
             _ => {}
         }
     }
+    out.done.sort_by_key(|d| std::cmp::Reverse(d.day));
     out
 }
 
-/// Minutes of each day, from the files sync.sh keeps: one line a minute.
-fn minutes(p: &Place) -> HashMap<i64, u32> {
+/// Minutes of each day and book, from the files sync.sh keeps: one line a minute, with the book's key in hex.
+fn minutes(p: &Place) -> BTreeMap<i64, HashMap<String, u32>> {
     std::fs::read_dir(p.home.join("state")).into_iter().flatten().flatten()
-        .filter_map(|e| Some((days::parse(e.file_name().to_str()?.strip_prefix("read-")?)?, std::fs::read(e.path()).ok()?.iter().filter(|b| **b == b'\n').count() as u32)))
+        .filter_map(|e| {
+            let day = days::parse(e.file_name().to_str()?.strip_prefix("read-")?)?;
+            let mut m = HashMap::new();
+            for l in std::fs::read_to_string(e.path()).ok()?.lines() { *m.entry(l.trim().to_string()).or_insert(0) += 1 }
+            Some((day, m))
+        })
         .collect()
 }
+
+/// The first day of the month, 11 months before this one.
+fn year_before(today: i64) -> i64 {
+    let (y, m, _) = days::date(today);
+    if m == 12 { days::number(y, 1, 1) } else { days::number(y - 1, m + 1, 1) }
+}
+/// So many minutes make a week count.
+const WEEK_COUNTS: u32 = 10;
 
 /// The part of the sentence around the word that fits on a picture.
 pub fn around(sentence: &str, word: &str, max: usize) -> [String; 3] {
@@ -152,18 +174,16 @@ pub struct All {
     /// Newest first.
     pub words: Vec<Word>,
     known: Known,
-    books: Vec<Book>,
-    minutes: HashMap<i64, u32>,
+    minutes: BTreeMap<i64, HashMap<String, u32>>,
     from: i64,
 }
 
 impl All {
     pub fn read(p: &Place, s: &Settings) -> All {
         let today = p.zone.day(p.now);
-        let year = days::number(days::date(today).0, 1, 1);
-        // In the first days of a year the last evening may lie in the old one.
+        let year = year_before(today);
         let since = s.since.unwrap_or(i64::MIN / 200000);
-        let looked = lookups(p, p.zone.start(since.max(year - 40)).max(0));
+        let looked = lookups(p, p.zone.start(since.max(year)).max(0));
         let mut words: Vec<Word> = Vec::new();
         let mut at: HashMap<String, usize> = HashMap::new();
         for (i, l) in looked.iter().enumerate() {
@@ -175,7 +195,7 @@ impl All {
         }
         words.retain(|w| !COMMON.contains(&format!(" {} ", w.word.to_lowercase())) && !s.hidden.contains(&w.key));
         words.sort_by_key(|w| std::cmp::Reverse(w.last));
-        All { looked, words, known: known(p), books: book_list(p), minutes: minutes(p), from: since.max(year) }
+        All { looked, words, known: known(p), minutes: minutes(p), from: since.max(year) }
     }
 
     /// The words looked up last, as they stood in the sentence, with the Vietnamese. Newest first.
@@ -184,25 +204,101 @@ impl All {
             .map(|(w, l)| (l.word.clone(), l.sentence.clone(), self.known.words.get(&w.key).cloned().unwrap_or_default())).collect()
     }
 
-    pub fn card(&self, p: &Place, note: Note) -> Card {
+    fn on(&self, day: i64) -> u32 { self.minutes.get(&day).map_or(0, |m| m.values().sum()) }
+    fn of_book(&self, key: &str) -> u32 { self.minutes.values().filter_map(|m| m.get(key)).sum() }
+
+    /// `stay`: the same highlight or note of the book as last time.
+    pub fn card(&self, p: &Place, note: Note, stay: bool) -> Card {
         let today = p.zone.day(p.now);
+        let first = year_before(today);
+        let (y0, m0, _) = days::date(first);
         let (y, m, _) = days::date(today);
-        let january = days::number(y, 1, 1);
-        let mut c = Card { note, reading_now: self.books.first().cloned().unwrap_or_default(), ..Default::default() };
-        let label = if self.from > january { let (_, m, d) = days::date(self.from); format!("Since {d} {}", days::MONTHS[m as usize - 1]) } else { y.to_string() };
-        let mut months = [0; 12];
-        for (d, n) in &self.minutes { if *d >= self.from && *d <= today { months[days::date(*d).1 as usize - 1] += n } }
+        let mut r = Rolling { from: (y0, m0), to: (y, m), learned: self.known.learned, ..Default::default() };
+        for d in self.minutes.keys().filter(|d| **d >= self.from && **d <= today) {
+            let (a, b, _) = days::date(*d);
+            r.months[((a - y0) * 12 + b as i64 - m0 as i64) as usize] += self.on(*d);
+        }
+        r.minutes = r.months.iter().sum();
         let begin = p.zone.start(self.from);
-        let counted: HashSet<String> = self.looked.iter().filter(|l| l.time >= begin).map(key).collect();
-        c.year = Year { label, finished: self.known.finished.len() as u32, minutes: months.iter().sum(), words: counted.len() as u32, learned: self.known.learned, months, month: m as usize - 1 };
-        let first = days::number(y, m, 1);
-        let next = if m == 12 { days::number(y + 1, 1, 1) } else { days::number(y, m + 1, 1) };
-        c.month = Month { name: days::MONTHS[m as usize - 1].into(), days: (first..next).map(|d| self.minutes.get(&d).copied().unwrap_or(0)).collect(), starts: days::weekday(first), finished: 0 };
-        c.shelf = self.known.finished.clone();
-        c.month.finished = std::fs::read_to_string(p.state("answer")).unwrap_or_default().lines().filter_map(|l| l.strip_prefix("finished-this-month ")?.parse().ok()).next().unwrap_or(0);
-        c.notice = notice(p);
-        c
+        r.words = self.looked.iter().filter(|l| l.time >= begin).map(key).collect::<HashSet<_>>().len() as u32;
+        let done: Vec<&Done> = self.known.done.iter().filter(|d| d.day >= first).collect();
+        r.finished = done.len() as u32;
+        let monday = today - days::weekday(today) as i64;
+        r.monday = monday - 7 * (WEEKS as i64 - 1);
+        r.days = (r.monday..=today).map(|d| if d >= self.from { self.on(d) } else { 0 }).collect();
+        r.finished_lately = done.iter().filter(|d| d.day >= r.monday).count() as u32;
+        // This week can still come: it doesn't end the streak.
+        let counts = |monday: i64| (monday..monday + 7).filter(|d| *d >= self.from).map(|d| self.on(d)).sum::<u32>() >= WEEK_COUNTS;
+        r.streak = counts(monday) as u32 + (1..).take_while(|n| counts(monday - 7 * n)).count() as u32;
+        Card {
+            note, rolling: r, notice: notice(p),
+            shelf: done.iter().map(|d| (tidy(&d.title, ""), self.of_book(&d.key))).collect(),
+            now: last_opened(p).map(|e| self.now(p, &e, stay)),
+        }
     }
+
+    fn now(&self, p: &Place, e: &Entry, stay: bool) -> Now {
+        let k = hex(&e.key);
+        let minutes = self.of_book(&k);
+        let done = e.percent >= 99.0 || self.known.done.iter().any(|d| d.key == k) && e.percent >= 95.0;
+        let mark = mark(p, &e.title, stay);
+        let mut seen: Vec<String> = vec![];
+        if mark.is_none() { for l in looked_in(p, e) { if !seen.contains(&l.word) && seen.len() < 12 { seen.push(l.word) } } }
+        Now {
+            title: tidy(&e.title, &e.author), author: e.author.clone(), percent: if done { 100 } else { e.percent as u32 }, minutes,
+            days: self.minutes.values().filter(|m| m.contains_key(&k)).count() as u32, words: looked_count(p, e),
+            left: if done { None } else { left(p, &k, e.percent, minutes) }, mark, seen,
+        }
+    }
+
+    /// Where the book stood when it was first seen: from then on the pace is known.
+    pub fn keep_pace(&self, p: &Place) {
+        let Some(e) = last_opened(p) else { return };
+        let k = hex(&e.key);
+        let mut l = ahead::lines(p, "pace");
+        // Going back in the book begins anew.
+        if pace(&l, &k).is_some_and(|(from, _)| from <= e.percent) { return }
+        l.retain(|x| !x.starts_with(&format!("{k} ")));
+        l.push(format!("{k} {:.2} {}", e.percent, self.of_book(&k)));
+        let from = l.len().saturating_sub(100);
+        let _ = ahead::save(p, "pace", &l[from..]);
+    }
+}
+
+fn pace(l: &[String], key: &str) -> Option<(f64, u32)> {
+    l.iter().find_map(|x| { let mut f = x.strip_prefix(key)?.strip_prefix(' ')?.split(' '); Some((f.next()?.parse().ok()?, f.next()?.parse().ok()?)) })
+}
+/// Minutes until the end, at the pace since then. None while too little is known.
+fn left(p: &Place, key: &str, percent: f64, minutes: u32) -> Option<u32> {
+    let (from, had) = pace(&ahead::lines(p, "pace"), key)?;
+    let (gained, took) = (percent - from, minutes.saturating_sub(had));
+    (gained >= 3.0 && took >= 20).then(|| ((100.0 - percent) * took as f64 / gained).round().max(1.0) as u32)
+}
+
+/// A highlight Felix let through, or a note of the owner's, from this book: in turn, those shown lately last.
+/// Each line of `state/marked` is one picture.
+fn mark(p: &Place, title: &str, stay: bool) -> Option<Mark> {
+    let allowed: HashSet<String> = reading::clippings(p).into_iter().map(|q| q.mark).collect();
+    let shown = ahead::lines(p, "marked");
+    let id = |c: &crate::clips::Clip| format!("{}{}", if c.note { "n" } else { "h" }, ahead::mark(&c.text));
+    let here: Vec<crate::clips::Clip> = crate::clips::all(p).into_iter()
+        .filter(|c| c.book.trim() == title.trim() && (c.note || allowed.contains(&ahead::mark(&c.text))) && crate::climb::fits(&c.text)).collect();
+    let at = |c: &crate::clips::Clip| shown.iter().rposition(|l| *l == id(c)).map_or(0, |i| i + 1);
+    let last = here.iter().max_by_key(|c| at(c)).filter(|c| at(c) > 0);
+    let c = match last {
+        Some(c) if stay => c,
+        // A note after a highlight, and the other way round, when there are both.
+        _ => { let turn = last.is_some_and(|l| !l.note); here.iter().enumerate().min_by_key(|(i, c)| (c.note != turn, at(c), *i))?.1 }
+    };
+    Some(Mark { note: c.note, text: if c.note { c.text.clone() } else { reading::bare(&c.text) }, page: c.page.clone(), id: id(c) })
+}
+/// This one was on the picture.
+pub fn marked(p: &Place, m: &Mark) {
+    let mut l = ahead::lines(p, "marked");
+    l.retain(|x| *x != m.id);
+    l.push(m.id.clone());
+    let from = l.len().saturating_sub(1000);
+    let _ = ahead::save(p, "marked", &l[from..]);
 }
 
 /// Shown when several syncs in a row failed and the last good one is two days ago or more.
@@ -288,17 +384,22 @@ pub mod tests {
     fn a_card_has_everything() {
         let p = kindle("card", &[("2026-12-20 20:00", "old", "", "x old"), ("2026-12-28 22:00", "glow", "", "to glow"), ("2027-01-01 21:00", "wander", "", "they wander"), ("2027-01-01 23:30", "wandering", "wander", "it was wandering by"), ("2027-01-02 00:10", "the", "", "the"), ("2027-01-02 00:20", "mưa", "", "trời mưa"), ("2027-01-02 00:30", "maple", "", "a maple")]);
         let hex = crate::book::hex;
-        std::fs::write(p.state("answer"), format!("saved 5\nword {} {} - 1\nfinished {}\nlearned 3\nfinished-this-month 1\ngloss {} - {}\ngloss {} - {}\nword {} - - 0\n", hex("en:wander"), hex("đi lang thang"), hex("Đường về phía biển"), hex("en:wander"), hex("other"), hex("en:glow"), hex("toả sáng"), hex("en:glow"))).unwrap();
-        std::fs::write(p.state("read-2027-01-01"), "k\n".repeat(35)).unwrap();
-        std::fs::write(p.state("read-2026-12-31"), "k\n".repeat(50)).unwrap();
+        std::fs::write(p.state("answer"), format!("saved 5\nword {} {} - 1\ndone 2026-12-30 6b39 {}\ndone 2025-12-30 6b38 78\ndone x 1 2\nlearned 3\ngloss {} - {}\ngloss {} - {}\nword {} - - 0\n", hex("en:wander"), hex("đi lang thang"), hex("Đường về phía biển"), hex("en:wander"), hex("other"), hex("en:glow"), hex("toả sáng"), hex("en:glow"))).unwrap();
+        std::fs::write(p.state("read-2027-01-01"), "6b31\n".repeat(35)).unwrap();
+        std::fs::write(p.state("read-2026-12-31"), "6b39\n".repeat(50)).unwrap();
         let mut s = Settings { since: days::parse("2026-12-28"), ..Default::default() };
         let a = All::read(&p, &s);
         let said = |a: &All| a.lately(9).iter().map(|(w, s, v)| format!("{w}|{s}|{v}")).collect::<Vec<_>>();
         assert_eq!(said(&a), ["maple|a maple|", "wandering|it was wandering by|đi lang thang", "glow|to glow|toả sáng"], "none from before the start, no common or Vietnamese words");
-        let c = a.card(&p, Note::default());
-        assert_eq!((c.year.label.as_str(), c.year.minutes, c.year.words, c.year.finished, c.year.learned), ("2027", 35, 4, 1, 3));
-        assert_eq!((c.month.name.as_str(), c.month.days.len(), c.month.days[0], c.month.starts, c.month.finished), ("January", 31, 35, 4, 1));
-        assert_eq!((c.reading_now.title.as_str(), c.reading_now.author.as_str(), c.reading_now.percent), ("A Book", "Jane Doe", 41), "Jobman is no book");
+        let c = a.card(&p, Note::default(), false);
+        let r = &c.rolling;
+        assert_eq!((r.from, r.to, r.minutes, r.months[10], r.months[11]), ((2026, 2), (2027, 1), 85, 50, 35), "December stays in January");
+        assert_eq!((r.words, r.finished, r.finished_lately, r.learned, r.streak), (5, 1, 1, 3, 1), "everything since the start");
+        assert_eq!((days::text(r.monday).as_str(), r.days.len(), &r.days[28..]), ("2026-11-30", 34, &[0, 0, 0, 50, 35, 0][..]), "five weeks, until today");
+        let n = c.now.clone().unwrap();
+        assert_eq!((n.title.as_str(), n.author.as_str(), n.percent, n.minutes, n.days, n.left), ("A Book", "Jane Doe", 41, 35, 1, None), "Jobman is no book");
+        assert_eq!((n.words, n.seen[0].as_str(), n.mark.is_none()), (7, "maple", true));
+        assert_eq!(c.shelf, [("Đường về phía biển".to_string(), 50)]);
         s.hidden = vec!["en:maple".into()];
         assert_eq!(said(&All::read(&p, &s)).len(), 2);
         assert!(c.notice.is_none());
@@ -311,6 +412,66 @@ pub mod tests {
     }
 
     #[test]
+    fn a_streak_of_weeks() {
+        let p = kindle("streak", &[]);
+        let s = Settings { since: days::parse("2026-11-02"), ..Default::default() };
+        let read = |d: &str, n: usize| std::fs::write(p.state(&format!("read-{d}")), "6b31\n".repeat(n)).unwrap();
+        let streak = || All::read(&p, &s).card(&p, Note::default(), false).rolling.streak;
+        assert_eq!(streak(), 0);
+        read("2026-12-21", 6); read("2026-12-27", 4); read("2026-12-14", 90); read("2026-11-30", 90);
+        assert_eq!(streak(), 2, "this week can still come, and ten minutes in a week are enough");
+        read("2027-01-02", 9);
+        assert_eq!(streak(), 2);
+        read("2027-01-01", 1);
+        assert_eq!(streak(), 3);
+        read("2026-12-08", 9);
+        assert_eq!(streak(), 3, "nine are not");
+        read("2026-12-08", 10);
+        assert_eq!(streak(), 5);
+        read("2026-10-30", 90); read("2026-11-24", 90); read("2026-11-17", 90); read("2026-11-10", 90); read("2026-11-02", 90);
+        assert_eq!(streak(), 9, "nothing from before the start");
+        std::fs::remove_dir_all(&p.home).unwrap();
+    }
+
+    #[test]
+    fn the_pace_is_known_after_a_while() {
+        let p = kindle("pace", &[]);
+        let read = |n: usize| std::fs::write(p.state("read-2027-01-02"), "6b31\n".repeat(n)).unwrap();
+        let now = |percent: f64| {
+            Connection::open(&p.books).unwrap().execute("update Entries set p_percentFinished=?1 where p_cdeKey='k1'", [percent]).unwrap();
+            let a = All::read(&p, &Settings::default());
+            a.keep_pace(&p);
+            a.card(&p, Note::default(), false).now.unwrap()
+        };
+        read(30);
+        assert_eq!(now(40.0).left, None);
+        read(50);
+        assert_eq!(now(42.0).left, None, "too little");
+        read(90);
+        assert_eq!(now(50.0).left, Some(300), "60 minutes for 10 percent");
+        assert_eq!((now(10.0).left, now(99.2).percent, now(99.2).left), (None, 100, None), "back to the start; the end");
+        std::fs::remove_dir_all(&p.home).unwrap();
+    }
+
+    #[test]
+    fn highlights_and_notes_of_the_book_take_turns() {
+        let p = kindle("marks", &[]);
+        let e = |book: &str, about: &str, text: &str| format!("{book}\n- Your {about} | Added on Friday, January 1, 2027 9:00:00 PM\n\n{text}\n==========\n");
+        let mut file = e("A Book (Doe, Jane)", "Highlight on page 5", "“The first of the boats came home.”") + &e("A Book (Doe, Jane)", "Highlight on page 6", "The second of the boats came home.") + &e("Tides (X)", "Note on page 1", "Of another book.");
+        let get = |stay| All::read(&p, &Settings::default()).card(&p, Note::default(), stay).now.unwrap().mark;
+        std::fs::write(&p.clippings, &file).unwrap();
+        assert!(get(false).is_none(), "no highlight before Felix let it through");
+        std::fs::write(p.state("answer"), ["“The first of the boats came home.”", "The second of the boats came home."].map(|t| format!("clip {}\n", crate::ahead::mark(t))).concat()).unwrap();
+        let next = || { let m = get(false).unwrap(); marked(&p, &m); assert_eq!(get(true).unwrap(), m, "the same again"); (m.text.split(' ').nth(1).unwrap_or("").to_string(), m.page) };
+        assert_eq!([next(), next(), next()], [("second", "6"), ("first", "5"), ("second", "6")].map(|(a, b)| (a.to_string(), b.to_string())));
+        file += &e("A Book (Doe, Jane)", "Note on Location 9", "Why boats?");
+        file += &e("A Book (Doe, Jane)", "Note on Location 9", &"far too long ".repeat(60));
+        std::fs::write(&p.clippings, &file).unwrap();
+        assert_eq!([next().0, next().0, next().0, next().0], ["boats?", "first", "boats?", "second"]);
+        std::fs::remove_dir_all(&p.home).unwrap();
+    }
+
+    #[test]
     fn an_empty_or_missing_kindle_is_no_problem() {
         let mut p = kindle("empty", &[]);
         for gone in [false, true] {
@@ -318,8 +479,8 @@ pub mod tests {
             let s = Settings::default();
             let a = All::read(&p, &s);
             assert!(a.lately(5).is_empty());
-            let c = a.card(&p, crate::reading::gather(&p, &a, false, &crate::text::Fonts::new(None)));
-            assert!(c.can("year") && c.can("moons") && !c.can("reading"));
+            let c = a.card(&p, crate::reading::gather(&p, &a, false, &crate::text::Fonts::new(None)), false);
+            assert!(c.can("year") && c.can("bookshelf") && !c.can("reading") && c.can("book") != gone);
         }
         std::fs::remove_dir_all(&p.home).unwrap();
     }

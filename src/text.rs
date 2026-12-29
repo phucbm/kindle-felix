@@ -81,6 +81,17 @@ impl Fonts {
     }
 }
 
+/// Each letter in the font that has it: Chinese in ours, everything else in `font`.
+pub fn mixed(t: &str, font: &'static str, bold: bool) -> Vec<Run> {
+    let mut out: Vec<Run> = vec![];
+    for c in t.chars() {
+        let cjk = is_cjk(c);
+        let own = match out.last() { Some(r) if c == ' ' => r.font, _ if cjk => "Felix-Chinese", _ => font };
+        match out.last_mut() { Some(r) if r.font == own => r.text.push(c), _ => out.push(Run { text: c.into(), font: own, underline: false, bold: bold && cjk }) }
+    }
+    out
+}
+
 pub fn escape(s: &str) -> String {
     s.chars()
         .filter(|c| !c.is_control())
