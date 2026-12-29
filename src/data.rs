@@ -244,6 +244,13 @@ pub fn photos(p: &Place) -> Vec<String> {
     out
 }
 
+/// What is started from here gets none of our open files. The touchscreen is ours alone while the page is
+/// open: an SSH server that inherited it would keep it from the Kindle long after the page is gone.
+#[cfg_attr(not(all(target_os = "linux", target_arch = "arm")), allow(dead_code))]
+pub fn keep_open_files() {
+    for fd in 3..256 { unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC); } }
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -341,5 +348,17 @@ pub mod tests {
             assert!(c.can("year") && c.can("moons") && !c.can("quote") && !c.can("stars") && !c.can("chinese"));
         }
         std::fs::remove_dir_all(&p.home).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod open_files {
+    #[test]
+    fn are_not_inherited() {
+        let fd = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY) };
+        let seen = || std::process::Command::new("sh").args(["-c", &format!("[ -e /dev/fd/{fd} ]")]).status().unwrap().success();
+        assert!(seen());
+        super::keep_open_files();
+        assert!(!seen());
     }
 }

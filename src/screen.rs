@@ -31,6 +31,7 @@ enum Work { Apply, Thumbs, Sync, Ssh(bool), SshState }
 
 /// Runs one of our scripts; its last line says how it went.
 fn script(p: &Place, args: &[&str]) -> String {
+    crate::data::keep_open_files();
     let out = Command::new("sh").arg(p.home.join("start.sh")).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output();
     out.map(|o| String::from_utf8_lossy(&o.stdout).trim().lines().last().unwrap_or("").to_string()).unwrap_or_default()
 }
