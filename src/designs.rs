@@ -75,7 +75,7 @@ impl Card {
     /// Whether the design has something to show.
     pub fn can(&self, design: &str) -> bool {
         match design {
-            "reading" => !self.note.words.is_empty() || !self.note.quotes.is_empty() || !self.note.seen.is_empty(),
+            "reading" => self.note.brief.is_some() || self.note.top.is_some() || !self.note.words.is_empty() || !self.note.quotes.is_empty() || !self.note.seen.is_empty(),
             "bookshelf" => !self.shelf.is_empty() || !self.reading_now.title.is_empty(),
             _ => true,
         }

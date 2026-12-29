@@ -6,7 +6,7 @@
 >
 > It is public only because KPM, the package manager, needs a public address, and because Slint is used under the GPL. You are welcome to read the code and reuse it under that licence, at your own risk.
 
-Sleep pictures drawn on the Kindle itself. The main one follows the book like a handwritten note: words that come up in the next 15 minutes, one of my highlights, and what I looked up lately. Besides it: a year of reading, moons, a bookshelf, or own photos. A settings page picks which ones show. It works together with a private server of mine that keeps the words; that server is not offered to anyone else.
+Sleep pictures drawn on the Kindle itself. The main one follows the book like a handwritten note: a few lines of what I read last ("Previously"), words that come up in the next 15 minutes, one of my highlights, and what I looked up lately. Besides it: a year of reading, moons, a bookshelf, or own photos. A settings page picks which ones show. It works together with a private server of mine that keeps the words; that server is not offered to anyone else.
 
 ## How it gets on my Kindle
 
@@ -26,7 +26,7 @@ Notes for myself, not install instructions. In the Kindle's search bar, with [KP
 | `src/reading.rs` | the note that follows the book |
 | `src/designs.rs`, `src/art.rs` | the other pictures, as SVG |
 | `src/mobi.rs`, `src/book.rs` | reads the text of an unprotected MOBI or AZW3, the place in it and the reading speed |
-| `src/ahead.rs` | which text to ask about, and the words that came back |
+| `src/ahead.rs` | which text to ask about, and the words and the brief that came back |
 | `src/text.rs` | fitting text: size, lines, fonts for Vietnamese and Chinese |
 | `src/data.rs` | reads the Kindle's words and books (never writes them) |
 | `src/turn.rs` | which picture comes next |
