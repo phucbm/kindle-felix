@@ -1,3 +1,4 @@
+mod ahead;
 mod art;
 mod book;
 mod data;
@@ -30,10 +31,13 @@ fn main() {
         Some("watch") => kindle::watch(),
         #[cfg(target_os = "linux")]
         Some("grab") if args.len() == 2 => kindle::grab(Path::new(&args[1])),
+        // Exit code 3: nothing to ask.
+        Some("ahead") if args.len() == 3 && args[1] == "ask" => match ahead::request(&data::Place::from_env()) { Some(b) => std::fs::write(&args[2], b).map_err(|e| e.to_string()), None => std::process::exit(3) },
+        Some("ahead") if args.len() == 3 && args[1] == "take" => std::fs::read_to_string(&args[2]).map_err(|e| e.to_string()).and_then(|a| ahead::take(&data::Place::from_env(), &a)),
         Some("where") => place(&data::Place::from_env()),
         Some("photo") if args.len() == 3 => photo::prepare(Path::new(&args[1]), Path::new(&args[2])),
         Some("preview") => preview(&args[1..]),
-        _ => Err("page | watch | grab <to> | where | draw next | draw fresh | thumbs <folder> | photo <from> <to> | samples <folder> | preview <folder>".into()),
+        _ => Err("page | watch | grab <to> | where | ahead ask <to> | ahead take <from> | draw next | draw fresh | thumbs <folder> | photo <from> <to> | samples <folder> | preview <folder>".into()),
     };
     if let Err(e) = done {
         eprintln!("felix-app: {e}");

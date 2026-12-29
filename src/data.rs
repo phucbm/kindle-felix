@@ -77,6 +77,11 @@ pub fn last_opened(p: &Place) -> Option<Entry> { entries(p, 1).pop() }
 /// Every book there, to count which can be read.
 pub fn all_entries(p: &Place) -> Vec<Entry> { entries(p, 1000) }
 
+/// Every word ever looked up, and as a dictionary has it, in small letters.
+pub fn looked_words(p: &Place) -> HashSet<String> { lookups(p, 0).into_iter().flat_map(|l| [l.word.to_lowercase(), l.stem.to_lowercase()]).filter(|w| !w.is_empty()).collect() }
+/// Those the owner never wants to see.
+pub fn hidden_words(p: &Place) -> HashSet<String> { Settings::read(&p.settings()).hidden.iter().map(|k| k.split_once(':').map_or(k.as_str(), |x| x.1).to_string()).collect() }
+
 /// What was looked up in this book, newest first.
 pub fn looked_in(p: &Place, e: &Entry) -> Vec<Looked> {
     let Some(c) = open(&p.vocab) else { return vec![] };
@@ -289,6 +294,11 @@ pub mod tests {
         Place { home, vocab, books, zone, now: zone.start(days::parse("2027-01-02").unwrap()) + 21 * 3600 }
     }
 
+    pub fn look_up(p: &Place, word: &str, time: i64) {
+        let c = Connection::open(&p.vocab).unwrap();
+        c.execute("insert or ignore into WORDS values(?1,?2,?2,'en')", (format!("en:{word}"), word)).unwrap();
+        c.execute("insert into LOOKUPS values(?1,?2,'b','',?3,null)", (format!("{word}{time}"), format!("en:{word}"), time * 1000)).unwrap();
+    }
     /// Puts a file in place of the test's book.
     pub fn open_book(p: &Place, file: &[u8], percent: f64, opened: i64) {
         let f = p.home.join("book.mobi");
