@@ -1,19 +1,23 @@
 # Felix for the Kindle
 
-Sleep pictures drawn on the Kindle itself, from the words you look up while reading: book covers, landscapes, star maps, a year of reading, or your own photos. A settings page picks which ones show. Made for one person's jailbroken Paperwhite 4 (firmware 5.18); it is public because KPM needs a public place and because Slint is used under the GPL.
+> [!IMPORTANT]
+> **This is a personal project, made for my own Kindle. Please don't install it on yours.**
+> It is only tested on one jailbroken Paperwhite 4 (firmware 5.18), it changes system files, and any version can break or change without notice. There is no support, and no promise that it works or is safe on another Kindle.
+>
+> It is public only because KPM, the package manager, needs a public address, and because Slint is used under the GPL. You are welcome to read the code and reuse it under that licence, at your own risk.
 
-It works together with a private server that keeps the words. Without a key for one it draws from the words on the Kindle and sends nothing anywhere.
+Sleep pictures drawn on the Kindle itself, from the words looked up while reading: book covers, landscapes, star maps, a year of reading, or own photos. A settings page picks which ones show. It works together with a private server of mine that keeps the words; that server is not offered to anyone else.
 
-## Install
+## How it gets on my Kindle
 
-In the Kindle's search bar, with [KPM](https://github.com/KindleModding/KPM) installed:
+Notes for myself, not install instructions. In the Kindle's search bar, with [KPM](https://github.com/KindleModding/KPM):
 
 ```
 ;kpm add-repo https://phucbm.github.io/kindle-felix/manifest.json
 ;kpm install felix
 ```
 
-`;kpm uninstall felix` takes it off again. The minutes read stay behind for the next time; `sh /var/local/felix/uninstall.sh all` before that removes those too.
+`;kpm uninstall felix` takes it off again. The minutes read and the keys stay behind for the next time; `sh /var/local/felix/uninstall.sh all` before that removes those too.
 
 ## What is here
 
