@@ -7,8 +7,6 @@ pub struct Book {
     pub title: String,
     pub author: String,
     pub percent: u32,
-    /// A JPEG or PNG on the Kindle.
-    pub cover: Option<String>,
 }
 #[derive(Clone, Default, Debug)]
 pub struct Year {
@@ -211,14 +209,6 @@ fn ipad(p: &mut Page, c: &Card) {
 
     let card = |x: f32, y: f32, w: f32, h: f32| format!(r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="52" fill="#1a1a1a" stroke="#666" stroke-width="2"/>"##);
     p.add(card(57.0, 661.0, 462.0, 722.0));
-    match &c.book.cover {
-        Some(file) => p.add(format!(r##"<clipPath id="cover"><rect x="100" y="704" width="226" height="360" rx="14"/></clipPath><filter id="grey"><feColorMatrix type="saturate" values="0"/></filter><g clip-path="url(#cover)" filter="url(#grey)"><image x="100" y="704" width="226" height="360" preserveAspectRatio="xMidYMid slice" xlink:href="{}"/></g>"##, escape(file))),
-        None => {
-            p.add(r##"<rect x="100" y="704" width="226" height="360" rx="14" fill="#fff"/>"##);
-            let t = p.f.block(&[run(&c.book.title, INTER_B)], 180.0, 31.0, 28.0, 7, 1.4, false);
-            p.add(t.svg(p.f, 122.0, 726.0, Left, "#000", ""));
-        }
-    }
     let t = p.f.block(&[run(&c.book.title, INTER_B)], 374.0, 42.0, 34.0, 2, 1.2, false);
     p.add(t.svg(p.f, 100.0, 1212.0 - t.height(), Left, "#fff", ""));
     p.line(&c.book.author, INTER, 30.0, 28.0, 100.0, 1218.0, 374.0, Left, "#fff");

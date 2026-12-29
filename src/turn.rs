@@ -120,7 +120,7 @@ mod tests {
         assert_eq!(lines(&p, "shown").join(" "), "glow maple".replace("glow", "en:glow").replace("maple", "en:maple"), "each word in turn");
         assert_eq!(draw(&p, false, &[]).unwrap(), "ipad", "the same design when only the words are new");
         assert_eq!(lines(&p, "shown").last().unwrap(), "en:maple", "and the same word");
-        rusqlite::Connection::open(&p.vocab).unwrap().execute_batch("insert into WORDS values('en:new','new','newt','en'); insert into LOOKUPS select 'n','en:new','b','A new newt.',max(timestamp)+1000 from LOOKUPS").unwrap();
+        rusqlite::Connection::open(&p.vocab).unwrap().execute_batch("insert into WORDS values('en:new','new','newt','en'); insert into LOOKUPS select 'n','en:new','b','A new newt.',max(timestamp)+1000,null from LOOKUPS").unwrap();
         draw(&p, false, &[]).unwrap();
         assert_eq!(lines(&p, "shown").last().unwrap(), "en:newt", "a word looked up just now comes at once");
         for n in 0..20 { assert_eq!(fs::read(p.home.join(format!("pictures/bg_ss{n:02}.png"))).unwrap(), fs::read(p.home.join("picture.png")).unwrap()) }

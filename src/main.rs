@@ -1,10 +1,12 @@
 mod art;
+mod book;
 mod data;
 mod days;
 mod designs;
 mod draw;
 #[cfg(target_os = "linux")]
 mod kindle;
+mod mobi;
 mod page;
 mod photo;
 mod samples;
@@ -28,14 +30,26 @@ fn main() {
         Some("watch") => kindle::watch(),
         #[cfg(target_os = "linux")]
         Some("grab") if args.len() == 2 => kindle::grab(Path::new(&args[1])),
+        Some("where") => place(&data::Place::from_env()),
         Some("photo") if args.len() == 3 => photo::prepare(Path::new(&args[1]), Path::new(&args[2])),
         Some("preview") => preview(&args[1..]),
-        _ => Err("page | watch | grab <to> | draw next | draw fresh | thumbs <folder> | photo <from> <to> | samples <folder> | preview <folder>".into()),
+        _ => Err("page | watch | grab <to> | where | draw next | draw fresh | thumbs <folder> | photo <from> <to> | samples <folder> | preview <folder>".into()),
     };
     if let Err(e) = done {
         eprintln!("felix-app: {e}");
         std::process::exit(1);
     }
+}
+
+/// What is known of the book being read, in numbers: never its name or its words.
+fn place(p: &data::Place) -> Result<(), String> {
+    let all = data::all_entries(p);
+    println!("books {} readable {}", all.len(), all.iter().filter(|e| mobi::Mobi::open(Path::new(&e.file)).is_ok()).count());
+    let start = std::time::Instant::now();
+    let Some(entry) = data::last_opened(p) else { return Err("no book was opened yet".into()) };
+    let r = book::Reading::of(p, entry)?;
+    println!("language {:?} bytes {} place {} guess {} speed {:.0} looked up, exact, found {:?} in {} ms", r.lang, r.text.len, r.place, r.guess, r.speed, r.looked, start.elapsed().as_millis());
+    Ok(())
 }
 
 /// The Kindle's own font files, for what ours don't have. FELIX_CHINESE names others.

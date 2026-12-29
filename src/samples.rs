@@ -10,7 +10,7 @@ pub fn all() -> Vec<(&'static str, Card)> {
     let base = Card {
         word: "lighthouse".into(),
         sentence: s("They walked along the shore until the light of the old ", "lighthouse", " was only a thin line on the water."),
-        book: Book { title: "The Example".into(), author: "A. Writer".into(), percent: 34, cover: None },
+        book: Book { title: "The Example".into(), author: "A. Writer".into(), percent: 34 },
         others: pairs(&[("glow", ""), ("lantern", "đèn lồng"), ("shimmering", ""), ("meadow", "đồng cỏ"), ("maple", "")]),
         repeated: vec![("pebble".into(), 3), ("fern".into(), 3), ("wander".into(), 3)],
         night: ["lighthouse", "glow", "shimmering", "thunderstorm", "northern", "snowflake", "meadow", "lantern", "windmill", "maple", "tide"].map(String::from).to_vec(),
@@ -18,7 +18,7 @@ pub fn all() -> Vec<(&'static str, Card)> {
         year: Year { label: "2027".into(), finished: 6, minutes: 2710, words: 412, learned: 38, months: [640, 420, 310, 0, 510, 830, 0, 0, 0, 0, 0, 0], month: 5 },
         month: Month { name: "January".into(), days, starts: 4, finished: 2 },
         shelf: ["Đường về phía biển", "The Quiet Garden", "远山", "A Map of Small Rivers", "Letters to a Gardener", "Tides"].map(String::from).to_vec(),
-        reading_now: Book { title: "The Example".into(), author: "A. Writer".into(), percent: 34, cover: None },
+        reading_now: Book { title: "The Example".into(), author: "A. Writer".into(), percent: 34 },
         seed: 20261229,
         ..Default::default()
     };
@@ -27,12 +27,12 @@ pub fn all() -> Vec<(&'static str, Card)> {
         word: "nghiêng ngả".into(),
         sentence: s("Những chuyến xe cũ kỹ chở đầy khách cứ thế ", "nghiêng ngả", " đi qua những khúc cua gấp, bụi đường cuốn lên mù mịt phía sau, chẳng ai buồn nói với ai một lời…"),
         meaning: "lắc lư, không vững".into(),
-        book: Book { title: "Những ngày rất dài ở một thị trấn nhỏ miền Trung không ai còn nhớ tên".into(), author: "Nguyễn Thị Phương Uyên và nhiều tác giả khác".into(), percent: 100, cover: None },
+        book: Book { title: "Những ngày rất dài ở một thị trấn nhỏ miền Trung không ai còn nhớ tên".into(), author: "Nguyễn Thị Phương Uyên và nhiều tác giả khác".into(), percent: 100 },
         seed: 7, ..base.clone()
     };
     let chinese = Card {
         word: "觉得".into(), sentence: s("我", "觉得", "这本书很有意思。"), meaning: "cảm thấy, nghĩ rằng".into(), reading: "jué de · giác đắc".into(),
-        book: Book { title: "远山".into(), author: "林远".into(), percent: 61, cover: None }, seed: 99,
+        book: Book { title: "远山".into(), author: "林远".into(), percent: 61 }, seed: 99,
         night: ["觉得", "意思", "已经", "突然"].map(String::from).to_vec(), night_book: "远山".into(), night_count: 4, night_label: "Yesterday".into(), ..base.clone()
     };
     let long = Card {

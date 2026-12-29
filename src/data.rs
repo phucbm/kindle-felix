@@ -1,4 +1,5 @@
 //! What there is to show: from the Kindle's own files (only read), and what Felix sent.
+use crate::book::{Entry, Looked};
 use crate::days::{self, Zone};
 use crate::designs::{Book, Card, Month, Year};
 use crate::settings::{Settings, Words};
@@ -60,18 +61,28 @@ fn author(s: &str) -> String {
     match s.split_once(", ") { Some((b, a)) if !a.contains(',') && !s.contains(['&', ';']) => format!("{a} {b}"), _ => s.into() }
 }
 
-fn book_list(p: &Place) -> Vec<Book> {
+fn entries(p: &Place, most: u32) -> Vec<Entry> {
     let Some(c) = open(&p.books) else { return vec![] };
     let _ = c.execute("attach ?1 as v", [p.vocab.to_string_lossy()]);
     // The same rule as in sync.sh: no dictionaries, samples, scripts or text files.
-    let sql = "select p_titles_0_nominal, coalesce(p_credits_0_name_collation,''), cast(coalesce(p_percentFinished,0) as real), coalesce(p_thumbnail,'') from Entries where p_type='Entry:Item' and p_location is not null and p_lastAccess>0 and p_titles_0_nominal<>'' and coalesce(p_cdeType,'')<>'EBSP' and coalesce(p_mimeType,'') not like 'text/%' and p_cdeKey not in (select id from v.DICT_INFO) order by p_lastAccess desc limit 200";
+    let sql = "select p_cdeKey, p_titles_0_nominal, coalesce(p_credits_0_name_collation,''), p_location, cast(coalesce(p_percentFinished,0) as real), cast(p_lastAccess as int) from Entries where p_type='Entry:Item' and p_location is not null and p_lastAccess>0 and p_titles_0_nominal<>'' and coalesce(p_cdeType,'')<>'EBSP' and coalesce(p_mimeType,'') not like 'text/%' and p_cdeKey not in (select id from v.DICT_INFO) order by p_lastAccess desc limit ?1";
     let Ok(mut q) = c.prepare(sql) else { return vec![] };
-    q.query_map([], |r| {
-        let (title, by, percent, cover): (String, String, f64, String) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
-        Ok(Book { title, author: author(&by), percent: percent.clamp(0.0, 100.0) as u32, cover: Some(cover).filter(|c| c.starts_with('/') && Path::new(c).is_file()) })
-    })
-    .map(|rows| rows.flatten().collect())
-    .unwrap_or_default()
+    q.query_map([most], |r| Ok(Entry { key: r.get(0)?, title: r.get(1)?, author: author(&r.get::<_, String>(2)?), file: r.get(3)?, percent: r.get::<_, f64>(4)?.clamp(0.0, 100.0), opened: r.get(5)? }))
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+}
+fn book_list(p: &Place) -> Vec<Book> { entries(p, 200).into_iter().map(|e| Book { title: e.title, author: e.author, percent: e.percent as u32 }).collect() }
+/// The book being read.
+pub fn last_opened(p: &Place) -> Option<Entry> { entries(p, 1).pop() }
+/// Every book there, to count which can be read.
+pub fn all_entries(p: &Place) -> Vec<Entry> { entries(p, 1000) }
+
+/// What was looked up in this book, newest first.
+pub fn looked_in(p: &Place, e: &Entry) -> Vec<Looked> {
+    let Some(c) = open(&p.vocab) else { return vec![] };
+    let sql = "select l.timestamp/1000, cast(coalesce(l.pos,'') as text), w.word, coalesce(l.usage,'') from LOOKUPS l join WORDS w on w.id=l.word_key join BOOK_INFO b on b.id=l.book_key where w.word<>'' and (b.asin=?1 or coalesce(b.asin,'')='' and b.title=?2) order by l.timestamp desc limit 300";
+    let Ok(mut q) = c.prepare(sql) else { return vec![] };
+    q.query_map([&e.key, &e.title], |r| Ok(Looked { time: r.get(0)?, at: r.get::<_, String>(1)?.parse().ok(), word: r.get(2)?, sentence: r.get(3)? })).map(|rows| rows.flatten().collect()).unwrap_or_default()
 }
 
 fn unhex(s: &str) -> String {
@@ -264,18 +275,25 @@ pub mod tests {
         let zone = Zone(25200);
         let (vocab, books) = (home.join("vocab.db"), home.join("cc.db"));
         let c = Connection::open(&vocab).unwrap();
-        c.execute_batch("create table WORDS(id text primary key,word text,stem text,lang text); create table LOOKUPS(id text primary key,word_key text,book_key text,usage text,timestamp integer); create table BOOK_INFO(id text primary key,title text,authors text); create table DICT_INFO(id text); insert into BOOK_INFO values('b','A Book','Doe, Jane');").unwrap();
+        c.execute_batch("create table WORDS(id text primary key,word text,stem text,lang text); create table LOOKUPS(id text primary key,word_key text,book_key text,usage text,timestamp integer,pos text); create table BOOK_INFO(id text primary key,title text,authors text,asin text); create table DICT_INFO(id text); insert into BOOK_INFO values('b','A Book','Doe, Jane','k1');").unwrap();
         for (i, (when, word, stem, usage)) in looked.iter().enumerate() {
             let (d, h) = when.split_once(' ').unwrap();
             let (h, m) = h.split_once(':').unwrap();
             let t = zone.start(days::parse(d).unwrap()) + h.parse::<i64>().unwrap() * 3600 + m.parse::<i64>().unwrap() * 60;
             let lang = if word.chars().any(is_cjk) { "zh" } else { "en" };
             c.execute("insert or ignore into WORDS values(?1,?2,?3,?4)", (format!("{lang}:{word}"), word, stem, lang)).unwrap();
-            c.execute("insert into LOOKUPS values(?1,?2,'b',?3,?4)", (i.to_string(), format!("{lang}:{word}"), usage, t * 1000)).unwrap();
+            c.execute("insert into LOOKUPS values(?1,?2,'b',?3,?4,null)", (i.to_string(), format!("{lang}:{word}"), usage, t * 1000)).unwrap();
         }
         let c = Connection::open(&books).unwrap();
         c.execute_batch("create table Entries(p_type,p_location,p_lastAccess,p_titles_0_nominal,p_cdeType,p_mimeType,p_cdeKey,p_credits_0_name_collation,p_percentFinished,p_thumbnail); insert into Entries values('Entry:Item','/x',5,'A Book','EBOK','application/x','k1','Doe, Jane',41.7,''),('Entry:Item','/y',9,'Jobman','PDOC','text/x-shellscript','k2','',0,'');").unwrap();
         Place { home, vocab, books, zone, now: zone.start(days::parse("2027-01-02").unwrap()) + 21 * 3600 }
+    }
+
+    /// Puts a file in place of the test's book.
+    pub fn open_book(p: &Place, file: &[u8], percent: f64, opened: i64) {
+        let f = p.home.join("book.mobi");
+        std::fs::write(&f, file).unwrap();
+        Connection::open(&p.books).unwrap().execute("update Entries set p_location=?1, p_percentFinished=?2, p_lastAccess=?3 where p_cdeKey='k1'", (f.to_string_lossy(), percent, opened)).unwrap();
     }
 
     #[test]
