@@ -1,11 +1,10 @@
-//! The screen that follows the book, as a note written by hand: the last books, the words that come next
-//! or the reader's highlights, and what was looked up lately.
-//! Sizes are fixed: what doesn't fit is left out, never made smaller or squeezed.
-use crate::ahead::{self, Next};
+//! The screen that follows the book, as a note written by hand: what was read last beside the last books,
+//! the words that come next, the reader's highlights, and at the foot what was looked up lately.
+//! What doesn't fit is left out whole, never cut or squeezed.
+use crate::ahead::{self, Brief, Next};
 use crate::art::{H, W};
-use crate::book::{Lang, Reading};
+use crate::book::Reading;
 use crate::data::{self, Place};
-use crate::settings::Settings;
 use crate::text::{Align, Align::*, Fonts, Run, is_cjk};
 use std::collections::HashSet;
 
@@ -17,28 +16,37 @@ pub struct Seen { pub word: String, pub sentence: String, pub vi: String }
 pub struct Note {
     /// Title and percent, the one being read first.
     pub books: Vec<(String, u32)>,
+    /// Who wrote the one being read.
+    pub author: String,
+    pub brief: Option<Brief>,
     pub words: Vec<Next>,
+    /// In the place of the brief when there is none.
+    pub top: Option<Quote>,
     pub quotes: Vec<Quote>,
     /// Newest first.
     pub seen: Vec<Seen>,
+    /// What the AI cost this month, in dollars, as Felix says it.
+    pub cost: String,
+    /// The line at the very end.
+    pub sign: String,
 }
 
 const INK: &str = "#000";
 const SOFT: &str = "#4c4c4c";
-const COLUMN: f32 = 436.0;
+const COLUMN: f32 = 466.0;
 /// Between the word and how it is said.
 const GAP: f32 = 24.0;
 const READING: f32 = 24.0;
 const PINYIN: f32 = 29.0;
 const QUOTE: f32 = 33.0;
 const QUOTE_STEP: f32 = 1.32;
-const QUOTE_WIDTH: f32 = 770.0;
+const QUOTE_WIDTH: f32 = 850.0;
 const ROW: f32 = 45.0;
 const LATELY: f32 = 29.0;
-const LEFT_EDGE: f32 = 96.0;
-const RIGHT_EDGE: f32 = 976.0;
+const LEFT_EDGE: f32 = 56.0;
+const RIGHT_EDGE: f32 = 1016.0;
 /// Under this nothing is written.
-const FOOT: f32 = 1412.0;
+const FOOT: f32 = 1402.0;
 
 fn word_size(w: &str) -> f32 { if w.chars().any(is_cjk) { 35.0 } else { 33.0 } }
 fn reading_size(r: &str) -> f32 { if r.starts_with(['/', '[']) { READING } else { PINYIN } }
@@ -101,9 +109,10 @@ fn in_turn(p: &Place, all: Vec<Quote>, title: &str, one: bool, stay: bool) -> Ve
     let mut out: Vec<(usize, Quote)> = all.into_iter().enumerate().collect();
     out.sort_by_key(|(i, q)| {
         let mine = !title.is_empty() && q.book == title;
-        let now = stay && at(&q.mark) == shown.len() && !shown.is_empty();
+        let now = stay && !shown.is_empty() && at(&q.mark) == shown.len();
+        let place = if now { shown.last().and_then(|l| l.split(' ').position(|x| x == q.mark)).unwrap_or(0) } else { 0 };
         // The one under the words is the newest of this book, as long as there is one.
-        (!(one && mine), !now, if one && mine { 0 } else { at(&q.mark) }, !mine, *i)
+        (!now, place, !(one && mine), if one && mine { 0 } else { at(&q.mark) }, !mine, *i)
     });
     out.into_iter().map(|(_, q)| q).collect()
 }
@@ -111,35 +120,57 @@ fn in_turn(p: &Place, all: Vec<Quote>, title: &str, one: bool, stay: bool) -> Ve
 /// A meaning from the reviews can be long; the first of it is enough here.
 fn short(vi: &str) -> String { vi.split([';', '(', '\n']).next().unwrap_or("").trim().trim_end_matches(',').into() }
 
-pub fn gather(p: &Place, s: &Settings, all: &data::All, stay: bool, f: &Fonts) -> Note {
-    let _ = s;
-    let entries = data::entries(p, 5);
-    let mut n = Note { books: entries.iter().map(|e| (tidy(&e.title, &e.author), e.percent as u32)).collect(), ..Default::default() };
-    let reading = Reading::now(p);
-    if let Some(mut r) = reading && matches!(r.lang, Lang::English | Lang::Chinese) {
-        n.words = ahead::coming(p, &mut r, 8, |w| fits(w, f));
+pub fn gather(p: &Place, all: &data::All, stay: bool, f: &Fonts) -> Note {
+    let entries = data::entries(p, 3);
+    let mut n = Note { books: entries.iter().map(|e| (tidy(&e.title, &e.author), e.percent as u32)).collect(), author: entries.first().map(|e| e.author.clone()).unwrap_or_default(), ..Default::default() };
+    if let Some(mut r) = Reading::now(p) {
+        if r.lang.has_words() { n.words = ahead::coming(p, &mut r, 8, |w| fits(w, f)) }
+        n.brief = ahead::told(p, &mut r);
     }
-    let title = entries.first().map(|e| e.title.trim().to_string()).unwrap_or_default();
-    let mut y = 372.0;
-    for q in in_turn(p, clippings(p), &title, !n.words.is_empty(), stay) {
-        let q = Quote { book: tidy(&q.book, &q.author), ..q };
-        if !n.words.is_empty() {
-            if quote_lines(&q, f).len() <= 2 { n.quotes.push(q); break }
-        } else {
-            let h = quote_height(&q, f);
-            if quote_lines(&q, f).len() <= 5 && y + h <= 1096.0 { y += h + 66.0; n.quotes.push(q) }
-            if n.quotes.len() == 3 { break }
-        }
+    for l in ahead::lines(p, "answer") {
+        if let Some(c) = l.strip_prefix("cost ").filter(|c| c.len() < 9 && c.parse::<f32>().is_ok()) { n.cost = c.into() }
+        if let Some(t) = l.strip_prefix("sign ") { n.sign = t.chars().take(40).collect() }
     }
     n.seen = all.lately(20).into_iter().map(|(word, sentence, vi)| Seen { word, sentence, vi: short(&vi) }).collect();
+    let title = entries.first().map(|e| e.title.trim().to_string()).unwrap_or_default();
+    let quotes = in_turn(p, clippings(p), &title, !n.words.is_empty(), stay).into_iter().map(|q| Quote { book: tidy(&q.book, &q.author), ..q });
+    arrange(n, quotes, f)
+}
+
+/// Gives each part its place: the brief or a highlight at the top, and in the middle as many highlights as have room.
+pub fn arrange(mut n: Note, quotes: impl IntoIterator<Item = Quote>, f: &Fonts) -> Note {
+    let room = shelf_left(&n.books) - 30.0 - LEFT_EDGE;
+    n.brief = n.brief.and_then(|b| brief_that_fits(b, room, f));
+    n.quotes.clear();
+    n.top = None;
+    let lines = n.seen.len().min(LATELY_LINES);
+    let (from, to) = (middle(&n), foot(lines) - 12.0);
+    let mut high = 0.0;
+    for q in quotes {
+        if n.brief.is_none() && n.top.is_none() && beside(&q.text, room, &TOP_QUOTE, f).is_some() { n.top = Some(q); continue }
+        let Some(l) = quote_lines(&q, f) else { continue };
+        let h = quote_height(l.len());
+        if l.len() <= 5 && from + high + h + QUOTE_GAP * n.quotes.len() as f32 <= to { high += h; n.quotes.push(q) }
+    }
+    // Nothing for the middle: the foot goes up instead.
+    if n.words.is_empty() && n.quotes.is_empty() { n.seen.truncate(20) } else { n.seen.truncate(lines) }
     n
+}
+/// Without its last sentences when it is too long.
+fn brief_that_fits(mut b: Brief, room: f32, f: &Fonts) -> Option<Brief> {
+    while beside(&b.text, room, &TOP_BRIEF, f).is_none() {
+        let t = b.text.trim_end().trim_end_matches(['.', '!', '?', '。', '！', '？', '”', '"', '’']);
+        let (i, c) = t.char_indices().rev().find(|(i, c)| matches!(c, '。' | '！' | '？') || matches!(c, '.' | '!' | '?') && t[i + 1..].starts_with([' ', '”', '"', '’']))?;
+        b.text.truncate(i + c.len_utf8());
+    }
+    Some(b)
 }
 
 /// These were on the picture.
 pub fn shown(p: &Place, n: &Note) {
     if !n.words.is_empty() && let Some(r) = Reading::now(p) { ahead::pictured(p, &r, &n.words) }
-    if !n.quotes.is_empty() {
-        let line = n.quotes.iter().map(|q| q.mark.as_str()).collect::<Vec<_>>().join(" ");
+    if n.top.is_some() || !n.quotes.is_empty() {
+        let line = n.top.iter().chain(&n.quotes).map(|q| q.mark.as_str()).collect::<Vec<_>>().join(" ");
         let mut l = ahead::lines(p, "quoted");
         if l.last() != Some(&line) { l.push(line) }
         let from = l.len().saturating_sub(300);
@@ -177,8 +208,38 @@ pub fn fits(w: &Next, f: &Fonts) -> bool {
     let r = if w.reading.is_empty() { 0.0 } else { GAP + f.line_width(&[said(f, &w.reading)], reading_size(&w.reading)) };
     wide(&w.word, true, word_size(&w.word)) + r <= COLUMN && wide(&w.meaning, false, 32.0) <= COLUMN && wide(&w.vi, false, 29.0) <= COLUMN
 }
-fn quote_lines(q: &Quote, f: &Fonts) -> Vec<Vec<Run>> { f.block(&hand(f, &q.text, false), QUOTE_WIDTH, QUOTE, QUOTE, 9, QUOTE_STEP, true).lines }
-fn quote_height(q: &Quote, f: &Fonts) -> f32 { quote_lines(q, f).len() as f32 * QUOTE * QUOTE_STEP + 42.0 }
+/// The whole text in lines of that size; None when a word is too long for them.
+fn whole(t: &str, width: f32, size: f32, step: f32, f: &Fonts) -> Option<Vec<Vec<Run>>> {
+    let l = f.block(&hand(f, t, false), width, size, size, 40, step, true).lines;
+    let letters = |t: &str| t.chars().filter(|c| !c.is_whitespace()).count();
+    (l.iter().flatten().map(|r| letters(&r.text)).sum::<usize>() == letters(t) && l.iter().all(|x| f.line_width(x, size) <= width)).then_some(l)
+}
+fn quote_lines(q: &Quote, f: &Fonts) -> Option<Vec<Vec<Run>>> { whole(&q.text, QUOTE_WIDTH, QUOTE, QUOTE_STEP, f) }
+fn quote_height(lines: usize) -> f32 { lines as f32 * QUOTE * QUOTE_STEP + 42.0 }
+
+/// Beside the books: size of the letters, from line to line, how many lines.
+const TOP_BRIEF: [(f32, f32, usize); 2] = [(30.0, 36.0, 5), (26.0, 30.0, 6)];
+const TOP_QUOTE: [(f32, f32, usize); 1] = [(30.0, 36.0, 4)];
+type Lines = Vec<Vec<Run>>;
+fn beside(t: &str, room: f32, sizes: &[(f32, f32, usize)], f: &Fonts) -> Option<(Lines, f32, f32)> {
+    sizes.iter().find_map(|(size, step, most)| whole(t, room, *size, 1.2, f).filter(|l| l.len() <= *most).map(|l| (l, *size, *step)))
+}
+fn book_size(i: usize, title: &str) -> (f32, f32) { if i == 0 { (124.0, 262.0) } else { (78.0 + (seed(title) % 3) as f32 * 4.0, 212.0 + (seed(title) / 3 % 6) as f32 * 4.0) } }
+/// The last book but one leans on the last: how much room that takes.
+fn lean(books: &[(String, u32)]) -> f32 { if books.len() > 2 { book_size(1, &books[1].0).1.min(book_size(2, &books[2].0).1) * 0.0875 + 2.0 } else { 0.0 } }
+/// Where the first book stands: they stand at the right edge.
+fn shelf_left(books: &[(String, u32)]) -> f32 {
+    if books.is_empty() { return RIGHT_EDGE + 30.0 }
+    1017.0 - books.iter().take(3).enumerate().map(|(i, b)| book_size(i, &b.0).0 + 5.0).sum::<f32>() - lean(books) - if books.len() > 2 { 8.0 } else { 0.0 }
+}
+const LATELY_LINES: usize = 4;
+/// The foot always stands at the bottom, as high as its lines need.
+fn foot(lines: usize) -> f32 { if lines == 0 { FOOT } else { FOOT + 2.0 - 68.0 - lines as f32 * ROW } }
+const QUOTE_GAP: f32 = 36.0;
+/// Where the highlights begin.
+fn middle(n: &Note) -> f32 { if n.words.is_empty() { 414.0 } else { 422.0 + n.words.len().min(8).div_ceil(2) as f32 * 148.0 } }
+
+fn source(q: &Quote) -> String { if q.author.is_empty() { q.book.clone() } else { format!("{}, {}", q.book, q.author) } }
 
 struct Pen<'a> { f: &'a Fonts, n: u32, out: String }
 impl Pen<'_> {
@@ -215,17 +276,46 @@ impl Pen<'_> {
         self.write(&r, size, size, x, top, width, Left, ink)
     }
 
+    /// A heading with two pen strokes under it, and lines of writing.
+    fn top(&mut self, n: &Note) {
+        let room = shelf_left(&n.books) - 30.0 - LEFT_EDGE;
+        let f = self.f;
+        let (head, text, sizes): (&str, &str, &[_]) = match (&n.brief, &n.top) {
+            (Some(b), _) => (if b.kind == "next" { "Next chapter" } else { "Previously" }, &b.text, &TOP_BRIEF),
+            (_, Some(q)) => ("A highlight", &q.text, &TOP_QUOTE),
+            _ => {
+                let Some((title, percent)) = n.books.first() else { return };
+                let b = f.block(&hand(f, title, true), room, 52.0, 34.0, 3, 1.15, true);
+                for (i, l) in b.lines.iter().enumerate() { self.write(l, b.size, b.size, LEFT_EDGE, 60.0 + i as f32 * b.step, room + 20.0, Left, INK); }
+                let y = 70.0 + b.height();
+                if !n.author.is_empty() { self.text(&n.author, false, 30.0, LEFT_EDGE, y, room, SOFT); }
+                self.text(&format!("{percent}% read"), false, 30.0, LEFT_EDGE, y + if n.author.is_empty() { 0.0 } else { 40.0 }, room, SOFT);
+                return
+            }
+        };
+        self.text(head, true, 52.0, LEFT_EDGE, 46.0, room, INK);
+        let w = f.line_width(&hand(f, head, true), 52.0);
+        self.line([LEFT_EDGE - 2.0, 110.0, LEFT_EDGE + w + 3.0, 107.0], 2.2, 3.4, INK);
+        self.line([LEFT_EDGE + 10.0, 117.0, LEFT_EDGE + w - 14.0, 115.0], 2.0, 2.8, INK);
+        let Some((lines, size, step)) = beside(text, room, sizes, f) else { return };
+        for (i, l) in lines.iter().enumerate() { self.write(l, size, size, LEFT_EDGE, 130.0 + i as f32 * step, room + 20.0, Left, INK); }
+        if let (None, Some(q)) = (&n.brief, &n.top) { self.text(&format!("– {}", source(q)), false, 27.0, LEFT_EDGE, 134.0 + lines.len() as f32 * step, room, SOFT); }
+    }
+
     fn shelf(&mut self, books: &[(String, u32)]) {
-        const FLOOR: f32 = 306.0;
-        let mut x = 108.0;
-        for (i, (title, percent)) in books.iter().take(5).enumerate() {
+        const FLOOR: f32 = 318.0;
+        // The one being read is the thickest and highest; those before it stand at the edge.
+        let n = books.len().min(3);
+        let gap = lean(books);
+        let mut x = shelf_left(books);
+        for (i, (title, percent)) in books.iter().take(3).enumerate() {
             // A book looks the same as long as it is there.
             let own = seed(title);
-            let (wide, high, look) = (78.0 + (own % 3) as f32 * 4.0, 218.0 + (own / 3 % 8) as f32 * 4.0, own / 24 % 3);
+            let ((wide, high), look) = (book_size(i, title), if i == 0 { 2 } else { own / 24 % 3 });
             let (y, foot) = (FLOOR - high, FLOOR - 52.0);
-            // The last book leans on the others.
-            let leans = i > 1 && i + 1 == books.len().min(5);
-            self.out += &if leans { format!(r##"<g transform="translate(21 -1) rotate(-5 {x} {FLOOR})">"##) } else { "<g>".into() };
+            // The middle one leans on the last.
+            let leans = i == 1 && n > 2;
+            self.out += &if leans { format!(r##"<g transform="rotate(5 {} {FLOOR})">"##, x + wide) } else { "<g>".into() };
             if look == 1 {
                 // Shaded with a pencil.
                 let mut k = y + 26.0;
@@ -240,28 +330,17 @@ impl Pen<'_> {
             let mut bands = vec![foot, y + 14.0];
             if look == 2 { bands.extend([y + 21.0, foot - 7.0]) }
             for b in bands { self.line([x + 2.0, b, x + wide - 2.0, b], 1.2, 2.4, INK) }
-            let from = if title.chars().count() > 6 { 29.0 } else { 38.0 };
+            let from = if i == 0 { if title.chars().count() > 9 { 40.0 } else { 64.0 } } else if title.chars().count() > 6 { 29.0 } else { 38.0 };
             let b = self.f.block(&hand(self.f, title, true), high - 92.0, from, 26.0, 2, 1.1, true);
             let inside = b.svg(self.f, 0.0, -b.height() / 2.0, Left, INK, "");
             let turn = 90.0 + self.r();
             self.out += &format!(r##"<g transform="translate({} {}) rotate({turn:.1})">{inside}</g>"##, x + wide / 2.0, y + 30.0);
             let p = hand(self.f, &format!("{percent}%"), true);
-            self.write(&p, 30.0, 26.0, x + wide / 2.0, FLOOR - 46.0, wide, Center, INK);
+            self.write(&p, if i == 0 { 36.0 } else { 30.0 }, 26.0, x + wide / 2.0, FLOOR - if i == 0 { 50.0 } else { 46.0 }, wide, Center, INK);
             self.out += "</g>";
-            x += wide + 5.0;
+            x += wide + 5.0 + if leans { gap } else if i == 0 && n > 2 { 8.0 } else { 0.0 };
         }
-        for _ in 0..2 { self.line([92.0, 309.0, 980.0, 308.0], 1.8, 3.6, INK) }
-    }
-
-    fn header(&mut self, head: &str, second: &str, third: &str) {
-        let r = hand(self.f, head, true);
-        let wide = self.write(&r, 62.0, 40.0, 972.0, 128.0, 420.0, Right, INK);
-        self.line([972.0 - wide, 203.0, 976.0, 199.0], 2.2, 3.6, INK);
-        self.line([990.0 - wide, 210.0, 964.0, 207.0], 2.0, 3.0, INK);
-        for (t, bold, size, y, ink) in [(second, true, 34.0, 218.0, INK), (third, false, 29.0, 260.0, SOFT)] {
-            let r = hand(self.f, t, bold);
-            self.write(&r, size, 29.0, 972.0, y, 376.0, Right, ink);
-        }
+        for _ in 0..2 { self.line([52.0, 321.0, 1020.0, 320.0], 1.8, 3.6, INK) }
     }
 
     fn word(&mut self, w: &Next, x: f32, y: f32) {
@@ -281,15 +360,14 @@ impl Pen<'_> {
     fn quote(&mut self, q: &Quote, y: f32) {
         // Two pen strokes, thick at the foot: “
         for dx in [0.0, 30.0] {
-            let (a, b) = (104.0 + dx + self.r(), y + 8.0 + self.r());
+            let (a, b) = (64.0 + dx + self.r(), y + 8.0 + self.r());
             let c = |x: f32, y: f32| format!("{:.1} {:.1}", a + x, b + y);
             self.out += &format!(r##"<path d="M{}C{} {} {}C{} {} {}C{} {} {}Z" fill="#000" stroke="#000" stroke-width="3" stroke-linejoin="round"/>"##,
                 c(18.0, 0.0), c(4.0, 6.0), c(-3.0, 18.0), c(-1.0, 31.0), c(1.0, 43.0), c(19.0, 42.0), c(18.0, 29.0), c(17.0, 21.0), c(10.0, 19.0), c(6.0, 21.0));
         }
-        let lines = quote_lines(q, self.f);
-        for (i, l) in lines.iter().enumerate() { self.write(l, QUOTE, QUOTE, 190.0, y + i as f32 * QUOTE * QUOTE_STEP, 800.0, Left, INK); }
-        let from = if q.author.is_empty() { q.book.clone() } else { format!("{}, {}", q.book, q.author) };
-        self.text(&format!("– {from}"), false, 28.0, 190.0, y + lines.len() as f32 * QUOTE * QUOTE_STEP + 4.0, 780.0, SOFT);
+        let lines = quote_lines(q, self.f).unwrap_or_default();
+        for (i, l) in lines.iter().enumerate() { self.write(l, QUOTE, QUOTE, 150.0, y + i as f32 * QUOTE * QUOTE_STEP, QUOTE_WIDTH + 14.0, Left, INK); }
+        self.text(&format!("– {}", source(q)), false, 28.0, 150.0, y + lines.len() as f32 * QUOTE * QUOTE_STEP + 4.0, 840.0, SOFT);
     }
 
     /// The words looked up, each in its sentence.
@@ -317,54 +395,49 @@ impl Pen<'_> {
     fn rule(&mut self, y: f32) { self.line([LEFT_EDGE, y, RIGHT_EDGE, y - 2.0], 2.0, 2.4, INK) }
 }
 
-/// Where "Looked up lately" begins, when there is something above it.
-const LATELY_AT: f32 = 1110.0;
-
 pub fn svg(n: &Note, notice: Option<&str>, f: &Fonts) -> String {
     // From what is on it: the same picture again is the same to the last dot.
     let mut p = Pen { f, n: seed(&format!("{n:?}")), out: format!(r##"<rect width="{W}" height="{H}" fill="#fff"/>"##) };
+    p.top(n);
     p.shelf(&n.books);
-    if let Some(t) = notice {
-        let r = hand(f, t, false);
-        p.write(&r, 28.0, 28.0, 972.0, 66.0, 420.0, Right, INK);
-    }
-    let book = n.books.first().map(|b| b.0.as_str()).unwrap_or_default();
-    let mut y;
+    let foot = foot(n.seen.len());
     if !n.words.is_empty() {
-        p.header("Coming up", &format!("in {book}"), "next 15 minutes");
+        let book = n.books.first().map(|b| b.0.as_str()).unwrap_or_default();
+        let r = [hand(f, "Coming up ", true), hand(f, &format!("in {book}"), false)].concat();
+        p.write(&r, 42.0, 30.0, LEFT_EDGE, 332.0, 680.0, Left, INK);
+        let r = hand(f, "next 15 minutes", false);
+        p.write(&r, 28.0, 28.0, RIGHT_EDGE, 345.0, 250.0, Right, SOFT);
         // Down the left column first, in the order they come.
-        let rows = n.words.len().div_ceil(2).max(1);
+        let rows = n.words.len().min(8).div_ceil(2);
         for (i, w) in n.words.iter().take(8).enumerate() {
-            let x = LEFT_EDGE + (i / rows) as f32 * 464.0 + p.r() * 3.0;
-            p.word(w, x, 350.0 + (i % rows) as f32 * 148.0);
+            let x = LEFT_EDGE + (i / rows) as f32 * 494.0 + p.r() * 3.0;
+            p.word(w, x, 402.0 + (i % rows) as f32 * 148.0);
         }
-        y = 350.0 + rows as f32 * 148.0;
-        if let Some(q) = n.quotes.first() {
-            p.rule(y);
-            p.quote(q, y + 20.0);
-            y += 20.0 + quote_height(q, f) + 19.0;
-        }
+        if !n.quotes.is_empty() { p.rule(402.0 + rows as f32 * 148.0) }
     } else if !n.quotes.is_empty() {
-        p.header("Highlights", "from my books", "a new choice each time");
-        let mut at = 372.0;
-        for q in &n.quotes { p.quote(q, at); at += quote_height(q, f) + 66.0 }
-        y = (at - 26.0).min(LATELY_AT);
-    } else {
-        p.header("Looked up lately", "", "");
-        p.lately(&n.seen, 356.0, 58.0);
-        y = H;
+        p.text(if n.top.is_some() { "More from my books" } else { "From my books" }, true, 42.0, LEFT_EDGE, 332.0, 680.0, INK);
     }
-    if y < H && !n.seen.is_empty() {
-        p.rule(y);
-        p.text("Looked up lately", true, 33.0, LEFT_EDGE, y + 14.0, 600.0, INK);
-        p.lately(&n.seen, y + 68.0, ROW);
+    // The same space between them.
+    let heights: Vec<f32> = n.quotes.iter().map(|q| quote_height(quote_lines(q, f).map_or(0, |l| l.len()))).collect();
+    let mut y = middle(n);
+    let between = ((foot - 24.0 - y - heights.iter().sum::<f32>()) / n.quotes.len().max(1) as f32).clamp(QUOTE_GAP, 90.0);
+    for (q, h) in n.quotes.iter().zip(heights) { p.quote(q, y); y += h + between }
+    if !n.seen.is_empty() {
+        p.rule(foot);
+        p.text("Looked up lately", true, 33.0, LEFT_EDGE, foot + 14.0, 600.0, INK);
+        p.lately(&n.seen, foot + 68.0, ROW);
     }
+    // One small line: that nothing came for days, or what the AI cost.
+    let small = notice.map(String::from).or_else(|| (!n.cost.is_empty()).then(|| format!("AI ${} this month", n.cost)));
+    if let Some(t) = small { p.write(&hand(f, &t, false), 23.0, 23.0, RIGHT_EDGE, if n.seen.is_empty() { 1405.0 } else { foot + 24.0 }, 330.0, Right, SOFT); }
+    if !n.sign.is_empty() { p.write(&hand(f, &n.sign, false), 21.0, 21.0, W as f32 / 2.0, 1407.0, 340.0, Center, SOFT); }
     format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">{}</svg>"##, p.out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::Settings;
     use crate::book::{hex, tests::story};
     use crate::data::tests::{kindle, open_book};
     use crate::mobi::tests::{Made, make};
@@ -398,7 +471,7 @@ mod tests {
         assert!(w("lantern", "/ˈlæntən/", "a lamp you can carry", "đèn lồng"));
         assert!(w("灯笼", "dēnglong", &"灯".repeat(12), "đèn lồng"), "without the Chinese font it is measured the same");
         assert!(!w("characteristically", "/ˌkærəktəˈrɪstɪk(ə)li/", "x", "x"));
-        assert!(!w("lantern", "", &"wide ".repeat(12), "x") && !w("灯笼", "", &"灯".repeat(14), "x"));
+        assert!(!w("lantern", "", &"wide ".repeat(13), "x") && !w("灯笼", "", &"灯".repeat(15), "x"));
     }
 
     fn clip(title: &str, text: &str) -> String { format!("\u{feff}{title}\r\n- Your Highlight on page 5 | Location 60-61 | Added on Friday, January 1, 2027 9:00:00 PM\r\n\r\n{text}\r\n==========\r\n") }
@@ -408,39 +481,71 @@ mod tests {
         let p = kindle("quotes", &[("2027-01-02 20:00", "glow", "", "I had to glow it.")]);
         let vi = "<p>Những chiếc thuyền nhỏ đi về phía biển.</p>".repeat(400);
         open_book(&p, &make(&Made { text: &vi, ..Default::default() }), 1.0, p.now);
-        let texts: Vec<String> = ["one", "two", "three", "four", "five"].iter().map(|n| format!("The {n} boats came home late in the evening.")).collect();
-        let mut all: String = texts[..4].iter().map(|t| clip("Tides (Writer, Anna)", t)).collect();
-        all += &clip("A Book (Doe, Jane)", &format!("“{}”", texts[4]));
+        const N: [&str; 16] = ["n01", "n02", "n03", "n04", "n05", "n06", "n07", "n08", "n09", "n10", "n11", "n12", "n13", "n14", "n15", "mine"];
+        let texts: Vec<String> = N.iter().map(|n| format!("The {n} boats came home late in the evening.")).collect();
+        let mut all: String = texts[..15].iter().map(|t| clip("Tides (Writer, Anna)", t)).collect();
+        all += &clip("A Book (Doe, Jane)", &format!("“{}”", texts[15]));
         all += &clip("Tides (Writer, Anna)", "Not let through by Felix at all.");
         fs::write(&p.clippings, all).unwrap();
         let s = Settings::default();
         let f = Fonts::new(None);
-        let get = |stay| gather(&p, &s, &data::All::read(&p, &s), stay, &f);
-        assert!(get(false).quotes.is_empty(), "nothing before Felix looked at them");
-        fs::write(p.state("answer"), texts.iter().enumerate().map(|(i, t)| format!("clip {}\n", ahead::mark(&if i == 4 { format!("“{t}”") } else { t.clone() }))).collect::<String>()).unwrap();
-        let names = |n: &Note| n.quotes.iter().map(|q| q.text.split(' ').nth(1).unwrap().to_string()).collect::<Vec<_>>().join(" ");
+        let get = |stay| gather(&p, &data::All::read(&p, &s), stay, &f);
+        assert!(get(false).top.is_none(), "nothing before Felix looked at them");
+        fs::write(p.state("answer"), texts.iter().enumerate().map(|(i, t)| format!("clip {}\n", ahead::mark(&if i == 15 { format!("“{t}”") } else { t.clone() }))).collect::<String>() + "cost 0.08\nsign example.test\n").unwrap();
+        let names = |n: &Note| n.top.iter().chain(&n.quotes).map(|q| q.text.split(' ').nth(1).unwrap().to_string()).collect::<Vec<_>>();
         let a = get(false);
-        assert_eq!(names(&a), "five four three", "of this book first, then the newest");
-        assert_eq!((a.quotes[0].book.as_str(), a.quotes[0].author.as_str(), a.quotes[0].text.starts_with("The")), ("A Book", "Jane Doe", true));
+        let many = names(&a).len();
+        assert!(many > 4 && names(&a)[..3] == ["mine", "n15", "n14"], "of this book first, then the newest");
+        assert_eq!((a.cost.as_str(), a.sign.as_str()), ("0.08", "example.test"));
+        let t = a.top.clone().unwrap();
+        assert_eq!((t.book.as_str(), t.author.as_str(), t.text.starts_with("The")), ("A Book", "Jane Doe", true));
         shown(&p, &a);
-        assert_eq!(names(&get(true)), "five four three", "the same picture again");
+        assert_eq!(names(&get(true)), names(&a), "the same picture again");
         let b = get(false);
-        assert_eq!(names(&b), "two one five", "other ones next time");
+        assert!(names(&b).iter().all(|n| !names(&a).contains(n)) && names(&b).len() == many, "other ones next time");
         shown(&p, &b);
-        let mut again: Vec<String> = get(true).quotes.into_iter().map(|q| q.mark).collect();
-        let mut had: Vec<String> = b.quotes.iter().map(|q| q.mark.clone()).collect();
-        again.sort();
-        had.sort();
-        assert_eq!(again, had);
+        assert_eq!(names(&get(true)), names(&b));
+        // With a brief there is none at the top.
+        ahead::take(&p, &format!("brief 0 previously {}\nend\n", hex("Hai người bạn gặp nhau ở bến tàu. Họ nói về một chuyến đi xa."))).unwrap();
+        let n = get(false);
+        assert!(n.top.is_none() && n.brief.is_some() && n.quotes.len() == many - 1);
         // An English book with words: one highlight, the newest of this book.
         let text = story();
         let at = |i: usize| text.find(&format!("Keeper {i} ")).unwrap();
+        fs::write(p.state("quoted"), "").unwrap();
         open_book(&p, &make(&Made { text: &text, ..Default::default() }), at(10) as f64 * 100.0 / text.len() as f64, p.now);
-        assert_eq!(names(&get(false)).split(' ').count(), 3, "no words were prepared: highlights");
-        ahead::take(&p, &format!("ahead {} {}\nnext {} {} {} {} {} {}\nend\n", at(10), at(300), at(20), hex("tower"), hex("tower"), hex("/ˈtaʊə/"), hex("a high building"), hex("tháp"))).unwrap();
-        for _ in 0..2 { let n = get(false); assert_eq!((n.words.len(), names(&n).as_str()), (1, "five")); shown(&p, &n) }
-        assert_eq!(ahead::lines(&p, "pictured").len(), 1);
+        let words: String = ["tower", "lamp", "door", "stair", "coat", "rope", "boat"].iter().enumerate().map(|(i, w)| format!("next {} {} {} {} {} {}\n", at(20 + i), hex(w), hex(w), hex("/ˈtaʊə/"), hex("a thing"), hex("tháp"))).collect();
+        ahead::take(&p, &format!("brief {} previously {}\nahead {} {}\n{words}end\n", at(10), hex("The keeper walked to the tower."), at(10), at(300))).unwrap();
+        for _ in 0..2 { let n = get(false); assert_eq!((n.words.len(), names(&n).len(), names(&n)[0].as_str()), (7, 2, "mine"), "one lookup leaves room for two"); shown(&p, &n) }
+        assert_eq!(ahead::lines(&p, "pictured").len(), 7);
         fs::remove_dir_all(&p.home).unwrap();
+    }
+    #[test]
+    fn nothing_is_cut() {
+        let f = Fonts::new(None);
+        let b = |t: &str| Brief { at: 0, kind: "previously".into(), text: t.into() };
+        let books = |n: usize| (0..n).map(|i| (format!("Tides {i}"), 5)).collect::<Vec<_>>();
+        let three = Note { books: books(3), ..Default::default() };
+        let line = "The keeper went to the tower at night. ";
+        let n = arrange(Note { brief: Some(b(line.repeat(12).trim())), ..three.clone() }, [], &f);
+        let t = n.brief.unwrap().text;
+        assert!(t.len() > 200 && t.len() < 400 && t.ends_with("night."), "whole sentences: {t}");
+        assert!(arrange(Note { brief: Some(b(&"word ".repeat(200))), ..three.clone() }, [], &f).brief.is_none(), "one endless sentence");
+        // Of every length: all of it, or none of it.
+        for n in 1..90 {
+            let q = Quote { text: format!("{}end.", "chances ".repeat(n)), ..Default::default() };
+            for books in [books(1), books(3)] {
+                let a = arrange(Note { books, brief: Some(b("The keeper walked.")), ..Default::default() }, [q.clone(), q.clone()], &f);
+                let s = svg(&a, None, &f);
+                assert!(!s.contains('…') && s.matches("end.").count() == a.quotes.len() && (n > 33 || a.quotes.len() == 2), "{n}");
+                assert!(!svg(&arrange(Note { books: a.books, ..Default::default() }, [q.clone()], &f), None, &f).contains('…'), "{n}");
+            }
+        }
+    }
+    #[test]
+    fn the_foot_is_at_the_bottom() {
+        for n in 1..=20 { assert_eq!(foot(n) + 68.0 + n as f32 * ROW, FOOT + 2.0) }
+        for (name, c) in crate::samples::all() { let end = c.note.quotes.iter().map(|q| quote_height(quote_lines(q, &Fonts::new(None)).unwrap().len())).sum::<f32>(); assert!(middle(&c.note) + end <= foot(c.note.seen.len()) || c.note.quotes.is_empty(), "{name}") }
     }
     #[test]
     fn the_same_again_is_the_same_picture() {

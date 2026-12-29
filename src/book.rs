@@ -7,8 +7,10 @@ use std::path::Path;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Lang { English, Chinese, Vietnamese, Other }
 impl Lang {
-    /// None: a book for which no words are looked for.
-    pub fn code(self) -> Option<&'static str> { match self { Lang::English => Some("en"), Lang::Chinese => Some("zh"), _ => None } }
+    /// None: a book for which nothing is asked.
+    pub fn code(self) -> Option<&'static str> { match self { Lang::English => Some("en"), Lang::Chinese => Some("zh"), Lang::Vietnamese => Some("vi"), Lang::Other => None } }
+    /// Whether coming words are looked for in it.
+    pub fn has_words(self) -> bool { matches!(self, Lang::English | Lang::Chinese) }
 }
 
 /// The library's entry of the book opened last.
@@ -54,6 +56,18 @@ pub fn walk(m: &mut Mobi, from: usize, n: usize) -> Result<(Vec<(u32, char)>, us
         let s = starts(&t);
         if let Some(i) = s.get(n) { let end = t[*i].0 as usize; t.truncate(*i); return Ok((t, end)) }
         if to == m.end { return Ok((t, m.end)) }
+        span *= 2;
+    }
+}
+/// The last `n` words before `to`, and whether that is all there is before it.
+pub fn back(m: &mut Mobi, to: usize, n: usize) -> Result<(Vec<(u32, char)>, bool), String> {
+    let mut span = n * 8 + 2000;
+    loop {
+        let from = to.saturating_sub(span);
+        let t = m.plain(from, to)?;
+        let s = starts(&t);
+        if s.len() > n { return Ok((t[s[s.len() - n]..].to_vec(), false)) }
+        if from == 0 { return Ok((t, true)) }
         span *= 2;
     }
 }
@@ -198,6 +212,9 @@ pub mod tests {
         assert_eq!((t.iter().map(|c| c.1).collect::<String>().as_str(), &text[end..end + 4]), ("One two-three it’s four. “", "Five"));
         let (t, end) = walk(&mut m, 0, 999).unwrap();
         assert_eq!((end, starts(&t).len()), (m.end, 12));
+        let (b, all) = back(&mut m, text.find("Seven").unwrap(), 2).unwrap();
+        assert_eq!((b.iter().map(|c| c.1).collect::<String>().trim(), all), ("Five six!”", false));
+        assert!(back(&mut m, 40, 99).unwrap().1);
         let s = sentences(&t);
         assert_eq!(s.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["One two-three it’s four.", "“Five six!”", "Seven", "他说：“好。”", "走了。"]);
         assert!(text[s[1].0..].starts_with("“Five") && text[s[4].0..].starts_with("走了"));

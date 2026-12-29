@@ -40,6 +40,9 @@ pub fn watch() -> Result<(), String> {
         // In a process of its own: its memory goes back at once.
         let me = std::env::current_exe().map_err(|e| e.to_string())?;
         let _ = std::process::Command::new(me).args(["draw", "fresh"]).stdout(std::process::Stdio::null()).status();
+        // The place in the book is known anew: maybe a brief or words are due. It ends at once without Wi-Fi.
+        let ahead = p.home.join("app/ahead.sh");
+        if ahead.exists() { let _ = std::process::Command::new("sh").arg(ahead).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).status(); }
         std::thread::sleep(Duration::from_millis(200));
     }
 }

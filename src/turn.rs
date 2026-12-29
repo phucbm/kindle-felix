@@ -22,7 +22,7 @@ fn lines(p: &Place, name: &str) -> Vec<String> {
 /// All that the designs show. `stay`: the same highlights as last time.
 pub fn card(p: &Place, s: &Settings, stay: bool) -> Card {
     let data = All::read(p, s);
-    let note = reading::gather(p, s, &data, stay, &Fonts::new(None));
+    let note = reading::gather(p, &data, stay, &Fonts::new(None));
     data.card(p, note)
 }
 

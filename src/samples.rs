@@ -1,7 +1,7 @@
 //! Made-up and hard cases, to look at: `felix-app samples <folder> [Chinese font files]`.
-use crate::ahead::Next;
+use crate::ahead::{Brief, Next};
 use crate::designs::*;
-use crate::reading::{Note, Quote, Seen, fits};
+use crate::reading::{Note, Quote, Seen, arrange, fits};
 use crate::text::Fonts;
 
 fn next(l: &[[&str; 4]]) -> Vec<Next> {
@@ -9,6 +9,7 @@ fn next(l: &[[&str; 4]]) -> Vec<Next> {
     let all: Vec<Next> = l.iter().enumerate().map(|(at, [w, r, m, v])| Next { at, word: w.to_string(), base: w.to_string(), reading: r.to_string(), meaning: m.to_string(), vi: v.to_string() }).collect();
     all.into_iter().filter(|w| fits(w, &f)).take(8).collect()
 }
+fn brief(kind: &str, text: &str) -> Option<Brief> { Some(Brief { at: 0, kind: kind.into(), text: text.into() }) }
 fn quote(text: &str, book: &str, author: &str) -> Quote { Quote { text: text.into(), book: book.into(), author: author.into(), mark: String::new() } }
 fn seen(l: &[[&str; 3]]) -> Vec<Seen> { l.iter().map(|[w, s, v]| Seen { word: w.to_string(), sentence: s.to_string(), vi: v.to_string() }).collect() }
 fn books(l: &[(&str, u32)]) -> Vec<(String, u32)> { l.iter().map(|(t, p)| (t.to_string(), *p)).collect() }
@@ -34,7 +35,10 @@ pub fn all() -> Vec<(&'static str, Card)> {
     ];
     let shelf5 = books(&[("The Example", 34), ("Đường về phía biển", 61), ("A Map of Small Rivers", 6), ("Letters to a Gardener", 100), ("远山", 0)]);
     let base = Card {
-        note: Note { books: shelf5.clone(), words: next(&coming), quotes: vec![quotes[1].clone()], seen: lately.clone() },
+        note: Note {
+            books: shelf5.clone(), author: "A. Writer".into(), words: next(&coming), quotes: vec![quotes[1].clone()], seen: lately.clone(), cost: "0.08".into(), sign: "example.test".into(), top: None,
+            brief: brief("previously", "An old keeper found a boat with nobody in it. A lamp was still warm on its floor. He hid the boat from the town, but a girl saw him do it. Now she stands at his door and wants to know why."),
+        },
         year: Year { label: "2027".into(), finished: 6, minutes: 2710, words: 412, learned: 38, months: [640, 420, 310, 0, 510, 830, 0, 0, 0, 0, 0, 0], month: 5 },
         month: Month { name: "January".into(), days, starts: 4, finished: 2 },
         shelf: ["Đường về phía biển", "The Quiet Garden", "远山", "A Map of Small Rivers", "Letters to a Gardener", "Tides"].map(String::from).to_vec(),
@@ -42,9 +46,16 @@ pub fn all() -> Vec<(&'static str, Card)> {
         notice: None,
     };
     let with = |n: Note| Card { note: n, ..base.clone() };
+    let more: Vec<Quote> = quotes.iter().cloned().chain([
+        quote("The sea keeps no letters, so we wrote ours on the backs of old maps and sent them inland.", "Letters to a Gardener", "Clara Example"),
+        quote("山不走过来，我们就走过去；路远一点，也没有关系。", "远山", "林远"),
+        quote("What you carry every day stops being heavy and starts being you, until someone kind asks to hold it for a while.", "Tides", ""),
+        quote("Rain first, then the garden.", "The Quiet Garden", "A. Writer"),
+    ]).collect();
     let mut rotated = shelf5.clone();
     rotated.rotate_right(1);
     let chinese = with(Note {
+        brief: brief("previously", "老人在海边看到一条没有人的小船，船上的灯还是热的。他把船藏了起来，可是一个小女孩看见了。现在她站在门口，想知道为什么。"),
         books: rotated,
         words: next(&[
             ["灯笼", "dēnglong", "用纸或布做的灯", "đèn lồng"], ["沙哑", "shāyǎ", "声音低，不清楚", "khàn khàn"], ["码头", "mǎtóu", "船停靠的地方", "bến tàu"], ["慢吞吞", "màntūntūn", "很慢的样子", "chậm rì rì"],
@@ -52,8 +63,9 @@ pub fn all() -> Vec<(&'static str, Card)> {
         ]),
         quotes: vec![quote("山不走过来，我们就走过去；路远一点，也没有关系。", "远山", "林远")],
         seen: seen(&[["突然", "天突然黑了，外面开始下大雨，路上一个人也没有。", "đột nhiên"], ["觉得", "他觉得这个地方很熟悉。", "cảm thấy"], ["奇怪", "门口站着一个奇怪的老人。", "kỳ lạ"], ["安静", "晚上的山里非常安静。", "yên tĩnh"], ["意思", "她不明白这句话的意思。", "ý nghĩa"]]),
+        ..base.note.clone()
     });
-    let vietnamese = with(Note { books: books(&[("Đường về phía biển", 61), ("The Example", 34), ("Tides", 2)]), words: vec![], quotes: quotes.clone(), seen: lately.clone() });
+    let vietnamese = with(Note { books: books(&[("Đường về phía biển", 61), ("The Example", 34), ("Tides", 2)]), words: vec![], quotes: more.clone(), brief: brief("previously", "Ông Tư giữ hải đăng đã hai mươi năm. Đêm qua đèn tắt, và có người gõ cửa. Đó là em trai ông, người mà cả làng tưởng đã mất ngoài biển."), ..base.note.clone() });
     let long_words = with(Note {
         books: books(&[("Những ngày rất dài ở một thị trấn nhỏ miền Trung không ai còn nhớ tên", 100), ("The Unreasonable and Entirely Unnecessary History of Umbrellas", 99), ("Pneumonoultramicroscopicsilicovolcanoconiosis", 1), ("一个很长很长很长的故事和它的第二个名字", 45), ("X", 0)]),
         words: next(&[
@@ -66,13 +78,23 @@ pub fn all() -> Vec<(&'static str, Card)> {
         seen: seen(&[
             ["incomprehensibilities", "…because of the endless incomprehensibilities & <odd> \"marks\" he'd written down, page after page, in a hand that nobody else in the house could read.", "những điều không thể nào hiểu nổi được đâu nhé"], ["a", "a", ""], ["gone", "The word is not in its sentence.", "đi mất"],
         ]),
+        brief: brief("previously", "The Commissioner of Public Umbrellas, who had not slept since Wednesday, opened the great book and read out every name. Nobody answered. Bartholomew Featherstonehaugh-Cholmondeley was missing, and so was the oldest umbrella. Someone in the hall had begun to laugh."),
+        ..base.note.clone()
     });
     let few = with(Note { words: next(&coming[..3]), ..base.note.clone() });
-    let offline = Card { notice: Some("Not synced since Monday".into()), ..with(Note { words: vec![], quotes: vec![], seen: seen(&[]).into_iter().chain(lately.iter().map(|s| Seen { vi: String::new(), ..s.clone() })).collect(), ..base.note.clone() }) };
+    let offline = Card { notice: Some("Not synced since Monday".into()), ..with(Note { words: vec![], quotes: vec![], brief: None, seen: seen(&[]).into_iter().chain(lately.iter().map(|s| Seen { vi: String::new(), ..s.clone() })).collect(), ..base.note.clone() }) };
     let no_quotes = with(Note { quotes: vec![], ..base.note.clone() });
     let one_book = Card { notice: Some("Not synced since 28 December".into()), ..with(Note { books: books(&[("Tides", 12)]), ..base.note.clone() }) };
     let no_books = with(Note { books: vec![], words: vec![], ..base.note.clone() });
+    let begun = with(Note { books: books(&[("The Example", 0), ("Tides", 100), ("远山", 100)]), brief: brief("next", "Mara is twelve and lives with her uncle at the end of the pier. Tonight a ship comes in without any lights. Her uncle knows its name, and he locks the door."), ..base.note.clone() });
+    let protected = with(Note { words: vec![], brief: None, quotes: more.clone(), ..base.note.clone() });
+    let no_brief = with(Note { brief: None, quotes: more[1..].to_vec(), ..base.note.clone() });
+    let one_lookup = with(Note { seen: lately[..1].to_vec(), ..base.note.clone() });
+    let only_brief = with(Note { words: vec![], quotes: vec![], seen: lately[..2].to_vec(), ..base.note.clone() });
     let nothing = Card { year: Year { label: "2028".into(), ..Default::default() }, month: Month { name: "September".into(), days: vec![0; 30], starts: 6, finished: 0 }, note: Note { books: books(&[("Tides", 0)]), ..Default::default() }, ..Default::default() };
     let many = Card { note: Note::default(), shelf: (1..=15).map(|n| format!("Book number {n} with a long name")).collect(), year: Year { label: "Since 28 December".into(), ..base.year.clone() }, ..base.clone() };
-    vec![("english", base), ("chinese", chinese), ("vietnamese", vietnamese), ("long", long_words), ("few", few), ("offline", offline), ("noquotes", no_quotes), ("onebook", one_book), ("nobooks", no_books), ("nothing", nothing), ("many", many)]
+    let mut all = vec![("begun", begun), ("protected", protected), ("nobrief", no_brief), ("onelookup", one_lookup), ("onlybrief", only_brief), ("english", base), ("chinese", chinese), ("vietnamese", vietnamese), ("long", long_words), ("few", few), ("offline", offline), ("noquotes", no_quotes), ("onebook", one_book), ("nobooks", no_books), ("nothing", nothing), ("many", many)];
+    let f = Fonts::new(None);
+    for (_, c) in &mut all { let q = std::mem::take(&mut c.note.quotes); c.note = arrange(std::mem::take(&mut c.note), q, &f) }
+    all
 }

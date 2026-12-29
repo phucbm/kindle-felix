@@ -318,7 +318,7 @@ pub mod tests {
             let s = Settings::default();
             let a = All::read(&p, &s);
             assert!(a.lately(5).is_empty());
-            let c = a.card(&p, crate::reading::gather(&p, &s, &a, false, &crate::text::Fonts::new(None)));
+            let c = a.card(&p, crate::reading::gather(&p, &a, false, &crate::text::Fonts::new(None)));
             assert!(c.can("year") && c.can("moons") && !c.can("reading"));
         }
         std::fs::remove_dir_all(&p.home).unwrap();
