@@ -1,6 +1,8 @@
 mod ahead;
 mod art;
 mod book;
+mod climb;
+mod clips;
 mod data;
 mod days;
 mod designs;
@@ -77,17 +79,12 @@ fn thumbs(p: &data::Place, s: &settings::Settings, to: &Path) -> Result<std::col
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
     let c = turn::card(p, s, true);
     let own = chinese();
-    let fonts = text::Fonts::new(turn::needs_chinese(&c).then_some(&own[..]));
+    let fonts = text::Fonts::new(Some(&own));
     let (w, h) = page::THUMB;
     let mut empty = std::collections::HashSet::new();
     for d in designs::NAMES {
         if !c.can(d) { empty.insert(d.to_string()); continue }
         draw::save(&draw::pixels(&designs::svg(d, &c, &fonts), &fonts, w, h)?, w, h, &to.join(format!("{d}.png")))?;
-    }
-    for n in data::photos(p) {
-        let file = to.join(format!("photo-{n}.png"));
-        if file.exists() { continue }
-        if let Ok(i) = image::open(p.photos().join(format!("{n}.png"))) { draw::save(i.resize_exact(w, h, image::imageops::FilterType::Triangle).into_luma8().as_raw(), w, h, &file)? }
     }
     Ok(empty)
 }
@@ -99,8 +96,10 @@ fn preview(args: &[String]) -> Result<(), String> {
     let s = settings::Settings::read(&p.settings());
     let empty = thumbs(&p, &s, &folder.join("thumbs"))?;
     let fonts = text::Fonts::new(Some(&chinese()));
-    let facts = page::Facts { photos: data::photos(&p), empty, next: "reading".into(), version: "7".into(), blocked: true, ssh: Some(String::new()), sync: "Last sync 06:54".into(), busy: false };
-    for (name, view) in [("designs", page::View::Designs), ("photos", page::View::Photos(0))] {
+    let clips = clips::all(&p);
+    let mut facts = page::Facts { photos: data::photos(&p), empty, notes: clips.iter().filter(|c| c.note).count(), highlights: clips.iter().filter(|c| !c.note).count(), next: "reading".into(), version: "17".into(), blocked: true, ssh: Some(String::new()), sync: "Last sync 11:45".into(), ..Default::default() };
+    for (name, view) in [("home", page::View::Home), ("notes", page::View::List(page::Kind::Notes, 0)), ("highlights", page::View::List(page::Kind::Highlights, 0)), ("highlights-2", page::View::List(page::Kind::Highlights, 1))] {
+        if let page::View::List(kind, _) = view { facts.list = page::pages(&clips, kind == page::Kind::Notes, &fonts) }
         draw::save(&draw::pixels(&page::draw(&s, &facts, view, &folder.join("thumbs"), &fonts).svg, &fonts, turn::W, turn::H)?, turn::W, turn::H, &folder.join(format!("page-{name}.png")))?;
     }
     Ok(())

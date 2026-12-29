@@ -34,11 +34,3 @@ pub fn lit(p: f32, cx: f32, cy: f32, r: f32, fill: &str) -> String {
     format!(r#"<path d="M{cx} {}A{r} {r} 0 0 1 {cx} {}A{:.1} {r} 0 0 {} {cx} {}Z" fill="{fill}"/>"#, cy - r, cy + r, edge.abs().max(0.1), if edge > 0.0 { 0 } else { 1 }, cy - r)
 }
 
-pub fn moon(percent: f32, cx: f32, cy: f32, r: f32) -> String {
-    let p = (percent / 100.0).clamp(0.045, 1.0);
-    format!(
-        r##"<radialGradient id="glow"><stop offset=".45" stop-color="#fff" stop-opacity="{:.2}"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient><radialGradient id="lit" cx=".62" cy=".4" r=".75"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#c8c8c8"/></radialGradient><circle cx="{cx}" cy="{cy}" r="{}" fill="url(#glow)"/><circle cx="{cx}" cy="{cy}" r="{r}" fill="#2c2c2c"/>{}"##,
-        0.1 + 0.3 * p, r * 2.1, lit(p, cx, cy, r, "url(#lit)")
-    )
-}
-

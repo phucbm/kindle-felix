@@ -4,6 +4,7 @@ use crate::designs::*;
 use crate::reading::{Note, Quote, Seen, arrange, fits};
 use crate::text::Fonts;
 
+fn marked(note: bool, text: &str, page: &str) -> Option<Mark> { Some(Mark { note, text: text.into(), page: page.into(), id: String::new() }) }
 fn next(l: &[[&str; 4]]) -> Vec<Next> {
     let f = Fonts::new(None);
     let all: Vec<Next> = l.iter().enumerate().map(|(at, [w, r, m, v])| Next { at, word: w.to_string(), base: w.to_string(), reading: r.to_string(), meaning: m.to_string(), vi: v.to_string() }).collect();
@@ -15,8 +16,8 @@ fn seen(l: &[[&str; 3]]) -> Vec<Seen> { l.iter().map(|[w, s, v]| Seen { word: w.
 fn books(l: &[(&str, u32)]) -> Vec<(String, u32)> { l.iter().map(|(t, p)| (t.to_string(), *p)).collect() }
 
 pub fn all() -> Vec<(&'static str, Card)> {
-    let mut days = vec![0; 31];
-    for (i, m) in [35, 0, 62, 80, 90, 74, 55, 0, 48, 52, 77, 20, 40, 33, 95, 28, 46, 90, 45, 0, 70, 58].into_iter().enumerate() { days[i] = m }
+    let mut days = vec![0; 33];
+    for (i, m) in [70, 95, 0, 45, 60, 90, 30, 55, 0, 100, 38, 50, 95, 46, 0, 60, 58, 45, 80, 0, 41, 65, 90, 35, 0, 55, 100, 48, 50, 72, 40, 85, 60].into_iter().enumerate() { days[i] = m }
     let coming = [
         ["lantern", "/ˈlæntən/", "a lamp you can carry", "đèn lồng"], ["hoarse", "/hɔːs/", "rough, of a voice", "khàn"],
         ["thicket", "/ˈθɪkɪt/", "a group of close bushes", "bụi rậm"], ["murmur", "/ˈmɜːmə/", "a soft, low sound", "tiếng rì rầm"],
@@ -39,10 +40,9 @@ pub fn all() -> Vec<(&'static str, Card)> {
             books: shelf5.clone(), author: "A. Writer".into(), words: next(&coming), quotes: vec![quotes[1].clone()], seen: lately.clone(), cost: "0.08".into(), sign: "example.test".into(), updated: "2027/01/22 21:05".into(), top: None,
             brief: brief("previously", "An old keeper found a boat with nobody in it. A lamp was still warm on its floor. He hid the boat from the town, but a girl saw him do it. Now she stands at his door and wants to know why."),
         },
-        year: Year { label: "2027".into(), finished: 6, minutes: 2710, words: 412, learned: 38, months: [640, 420, 310, 0, 510, 830, 0, 0, 0, 0, 0, 0], month: 5 },
-        month: Month { name: "January".into(), days, starts: 4, finished: 2 },
-        shelf: ["Đường về phía biển", "The Quiet Garden", "远山", "A Map of Small Rivers", "Letters to a Gardener", "Tides"].map(String::from).to_vec(),
-        reading_now: Book { title: "The Example".into(), author: "A. Writer".into(), percent: 34 },
+        rolling: Rolling { from: (2027, 7), to: (2028, 6), finished: 11, minutes: 11700, words: 860, learned: 212, streak: 10, months: [840, 540, 1080, 660, 960, 1320, 1200, 780, 1020, 1440, 1140, 720], monday: crate::days::parse("2028-05-15").unwrap(), days, finished_lately: 2 },
+        shelf: books(&[("The Quiet Garden", 840), ("Đường về phía biển", 480), ("The Long Way Round", 1320), ("远山", 300), ("Letters to a Gardener", 660), ("Tides", 0), ("Mùa nước nổi", 720), ("A House of Salt", 1080), ("小城的冬天", 540), ("North of Here", 360), ("Small Hours", 600)]),
+        now: Some(Now { title: "A Map of Small Rivers".into(), author: "J. Doe".into(), percent: 64, minutes: 545, days: 9, words: 86, left: Some(310), mark: marked(true, "Same river as in chapter two? She never says its name. Look at the map again.", "133"), seen: vec![] }),
         notice: None,
     };
     let with = |n: Note| Card { note: n, ..base.clone() };
@@ -91,8 +91,18 @@ pub fn all() -> Vec<(&'static str, Card)> {
     let no_brief = with(Note { brief: None, quotes: more[1..].to_vec(), ..base.note.clone() });
     let one_lookup = with(Note { seen: lately[..1].to_vec(), ..base.note.clone() });
     let only_brief = with(Note { words: vec![], quotes: vec![], seen: lately[..2].to_vec(), ..base.note.clone() });
-    let nothing = Card { year: Year { label: "2028".into(), ..Default::default() }, month: Month { name: "September".into(), days: vec![0; 30], starts: 6, finished: 0 }, note: Note { books: books(&[("Tides", 0)]), ..Default::default() }, ..Default::default() };
-    let many = Card { note: Note::default(), shelf: (1..=15).map(|n| format!("Book number {n} with a long name")).collect(), year: Year { label: "Since 28 December".into(), ..base.year.clone() }, ..base.clone() };
+    // The first days of a year, not long after the start.
+    let january = Rolling { from: (2026, 2), to: (2027, 1), minutes: 285, words: 23, streak: 1, months: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 235, 50], monday: crate::days::parse("2026-11-30").unwrap(), days: [vec![0; 28], vec![40, 75, 25, 95, 50]].concat(), ..Default::default() };
+    let nothing = Card { rolling: Rolling { minutes: 0, words: 0, streak: 0, months: [0; 12], days: vec![0; 29], ..january.clone() }, note: Note { books: books(&[("Tides", 0)]), ..Default::default() }, now: Some(Now { title: "Tides".into(), ..Default::default() }), ..Default::default() };
+    let many = Card { note: Note::default(), shelf: (1..=40).map(|n| (format!("Book number {n} with a long name"), n * 40)).collect(), rolling: Rolling { finished: 40, words: 12345, minutes: 99999, streak: 104, ..base.rolling.clone() }, ..base.clone() };
+    let now = base.now.clone().unwrap();
+    let book = |n: Now| Some(n);
+    let begun = Card { rolling: january, shelf: vec![], now: book(Now { title: "The Quiet Garden".into(), author: "A. Writer".into(), percent: 12, minutes: 50, days: 2, words: 9, left: None, mark: marked(false, "The gate had no lock, and never had one. People simply knew when to knock.", "18"), seen: vec![] }), ..begun };
+    let no_quotes = Card { now: book(Now { percent: 38, mark: None, seen: ["lantern", "hoarse", "thicket", "灯笼", "murmur", "gangway", "treasure", "whereabouts", "sodden", "incomprehensible", "notwithstanding", "wholeheartedly"].map(String::from).to_vec(), ..now.clone() }), shelf: base.shelf[..3].to_vec(), ..no_quotes };
+    let few = Card { now: book(Now { percent: 100, left: None, mark: marked(false, "A river does not hurry past a stone. It has already found the way around.", ""), ..now.clone() }), ..few };
+    let chinese = Card { now: book(Now { title: "远山".into(), author: "林远".into(), percent: 85, left: Some(45), mark: marked(false, "山不走过来，我们就走过去；路远一点，也没有关系。", "7"), ..now.clone() }), shelf: base.shelf[..5].to_vec(), ..chinese };
+    let long_words = Card { now: book(Now { title: "The Unreasonable and Entirely Unnecessary History of Umbrellas & <Other> Things Nobody Needs".into(), author: "Bartholomew Featherstonehaugh-Cholmondeley".into(), percent: 99, minutes: 12000, days: 214, words: 2043, left: Some(120), mark: marked(true, &"Nothing is quite as heavy as the umbrella you carried all day and didn't need. ".repeat(2), "xxi"), ..now.clone() }), ..long_words };
+    let vietnamese = Card { now: book(Now { title: "Những ngày rất dài ở một thị trấn nhỏ".into(), author: "Trần Bình".into(), percent: 0, left: None, mark: marked(false, "Muốn đi xa thì phải biết ngồi yên.", "2"), ..now }), ..vietnamese };
     let mut all = vec![("begun", begun), ("protected", protected), ("nobrief", no_brief), ("onelookup", one_lookup), ("onlybrief", only_brief), ("english", base), ("chinese", chinese), ("vietnamese", vietnamese), ("long", long_words), ("few", few), ("offline", offline), ("noquotes", no_quotes), ("onebook", one_book), ("nobooks", no_books), ("nothing", nothing), ("many", many)];
     let f = Fonts::new(None);
     for (_, c) in &mut all { let q = std::mem::take(&mut c.note.quotes); c.note = arrange(std::mem::take(&mut c.note), q, &f) }

@@ -2,7 +2,7 @@
 //! the page is a picture in strips, and only strips that changed are drawn again.
 use crate::data::{Place, photos};
 use crate::draw::pixels;
-use crate::page::{self, Facts, Page, Tap, View};
+use crate::page::{self, Facts, Kind, Page, Tap, View};
 use crate::settings::Settings;
 use crate::text::Fonts;
 use crate::turn::{H, W};
@@ -26,7 +26,7 @@ slint::slint! {
 const STRIP: usize = 58;
 static FONT: &[u8] = include_bytes!("../fonts/Inter-Regular.ttf");
 
-struct App { place: Place, settings: Settings, facts: Facts, view: View, page: Page, before: Vec<u8>, fonts: Fonts, strips: Rc<VecModel<Strip>>, work: mpsc::Sender<Work> }
+struct App { place: Place, settings: Settings, facts: Facts, view: View, page: Page, before: Vec<u8>, fonts: Fonts, chinese: bool, strips: Rc<VecModel<Strip>>, work: mpsc::Sender<Work> }
 enum Work { Apply, Thumbs, Sync, Ssh(bool), SshState }
 
 /// Runs one of our scripts; its last line says how it went.
@@ -48,6 +48,9 @@ fn synced(p: &Place) -> String {
     }
 }
 
+/// How many notes and highlights there are.
+fn marks(p: &Place) -> (usize, usize) { let all = crate::clips::all(p); let n = all.iter().filter(|c| c.note).count(); (n, all.len() - n) }
+
 impl App {
     fn thumbs(&self) -> std::path::PathBuf { self.place.home.join("thumbs") }
     fn draw(&mut self) {
@@ -67,14 +70,22 @@ impl App {
     fn tap(&mut self, x: f32, y: f32) {
         let Some(tap) = self.page.tap(x, y) else { return };
         self.place.now = Place::from_env().now;
-        if page::change(&mut self.settings, &tap, &self.place) {
+        if page::change(&mut self.settings, &tap, &self.facts, &self.place) {
             let _ = self.settings.save(&self.place.settings());
             let _ = self.work.send(Work::Apply);
         }
         match tap {
             Tap::Close => { let _ = slint::quit_event_loop(); return }
-            Tap::Photos(n) => self.view = View::Photos(n),
-            Tap::Designs => self.view = View::Designs,
+            Tap::List(kind, n) => {
+                // Laid out when it is opened; turning the page is quick then.
+                if self.view == View::Home {
+                    let all = crate::clips::all(&self.place);
+                    if page::chinese(&all) && !self.chinese { self.fonts = Fonts::new(Some(&crate::chinese())); self.chinese = true }
+                    self.facts.list = page::pages(&all, kind == Kind::Notes, &self.fonts);
+                }
+                self.view = View::List(kind, n)
+            }
+            Tap::Home => self.view = View::Home,
             Tap::Ssh => { let on = self.facts.ssh.as_ref().is_some_and(|a| !a.is_empty() && !a.starts_with("Failed")); self.facts.ssh = None; let _ = self.work.send(Work::Ssh(!on)); }
             Tap::Sync | Tap::Update => { self.facts.busy = true; self.facts.sync = "Syncing…".into(); let _ = self.work.send(Work::Sync); }
             _ => {}
@@ -104,7 +115,7 @@ fn run(job: Work) {
         Work::Apply => { script(&p, &["apply"]); let next = read(&p, "state/turn"); with(move |a| a.facts.next = next); }
         Work::Thumbs => {
             let s = Settings::read(&p.settings());
-            if let Ok(empty) = crate::thumbs(&p, &s, &p.home.join("thumbs")) { let photos = photos(&p); with(move |a| { a.facts.empty = empty; a.facts.photos = photos; a.before.clear() }) }
+            if let Ok(empty) = crate::thumbs(&p, &s, &p.home.join("thumbs")) { let (photos, (notes, highlights)) = (photos(&p), marks(&p)); with(move |a| { a.facts.empty = empty; a.facts.photos = photos; (a.facts.notes, a.facts.highlights) = (notes, highlights); a.before.clear() }) }
         }
         Work::Sync => {
             let before = read(&p, "state/last");
@@ -127,13 +138,14 @@ pub fn show() -> Result<(), String> {
     let main = Main::new().map_err(e)?;
     let place = Place::from_env();
     let settings = Settings::read(&place.settings());
-    let facts = Facts { photos: photos(&place), next: read(&place, "state/turn"), version: read(&place, "app/version"), blocked: !std::path::Path::new("/usr/bin/otav3").exists(), ssh: None, sync: synced(&place), ..Default::default() };
+    let (notes, highlights) = marks(&place);
+    let facts = Facts { photos: photos(&place), notes, highlights, next: read(&place, "state/turn"), version: read(&place, "app/version"), blocked: !std::path::Path::new("/usr/bin/otav3").exists(), ssh: None, sync: synced(&place), ..Default::default() };
     let strips = Rc::new(VecModel::<Strip>::default());
     main.set_strips(ModelRc::from(strips.clone()));
     let (work, jobs) = mpsc::channel();
     let _ = work.send(Work::SshState);
     let _ = work.send(Work::Thumbs);
-    let mut app = App { place, settings, facts, view: View::Designs, page: Page { svg: String::new(), zones: vec![] }, before: vec![], fonts: Fonts::new(None), strips, work };
+    let mut app = App { place, settings, facts, view: View::Home, page: Page { svg: String::new(), zones: vec![] }, before: vec![], fonts: Fonts::new(None), chinese: false, strips, work };
     app.draw();
     APP.with(|a| *a.borrow_mut() = Some(app));
     main.on_tapped(|x, y| APP.with(|a| if let Some(a) = a.borrow_mut().as_mut() { a.tap(x, y) }));
