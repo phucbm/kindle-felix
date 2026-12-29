@@ -10,9 +10,6 @@ impl Zone {
         Zone(if s.starts_with('-') { -seconds } else { seconds })
     }
     pub fn day(&self, unix: i64) -> i64 { (unix + self.0).div_euclid(86400) }
-    pub fn hour(&self, unix: i64) -> i64 { (unix + self.0).rem_euclid(86400) / 3600 }
-    /// The day of reading: it ends at five in the morning, not at midnight.
-    pub fn reading_day(&self, unix: i64) -> i64 { self.day(unix - 5 * 3600) }
     pub fn start(&self, day: i64) -> i64 { day * 86400 - self.0 }
 }
 
@@ -64,6 +61,6 @@ mod tests {
         assert_eq!(Zone::parse("-0330").0, -12600);
         // Half past midnight belongs to the evening before.
         let t = z.start(parse("2026-12-29").unwrap()) + 1800;
-        assert_eq!((text(z.day(t)), text(z.reading_day(t)), z.hour(t)), ("2026-12-29".into(), "2026-12-28".into(), 0));
+        assert_eq!(text(z.day(t)), "2026-12-29");
     }
 }

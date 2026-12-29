@@ -1,8 +1,9 @@
 //! What there is to show: from the Kindle's own files (only read), and what Felix sent.
+use crate::book::{Entry, Looked};
 use crate::days::{self, Zone};
 use crate::designs::{Book, Card, Month, Year};
-use crate::settings::{Settings, Words};
-use crate::text::is_cjk;
+use crate::settings::Settings;
+use crate::reading::Note;
 use rusqlite::{Connection, OpenFlags};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ pub struct Place {
     pub home: PathBuf,
     pub vocab: PathBuf,
     pub books: PathBuf,
+    pub clippings: PathBuf,
     pub zone: Zone,
     pub now: i64,
 }
@@ -20,7 +22,7 @@ impl Place {
         let get = |k: &str, d: &str| PathBuf::from(std::env::var(k).unwrap_or(d.into()));
         let zone = std::env::var("FELIX_ZONE").ok().or_else(|| String::from_utf8(std::process::Command::new("date").arg("+%z").output().ok()?.stdout).ok()).unwrap_or_default();
         let now = std::env::var("FELIX_NOW").ok().and_then(|n| n.parse().ok()).unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64));
-        Place { home: get("FELIX_DIR", "/var/local/felix"), vocab: get("FELIX_VOCAB", "/mnt/us/system/vocabulary/vocab.db"), books: get("FELIX_BOOKS", "/var/local/cc.db"), zone: Zone::parse(zone.trim()), now }
+        Place { home: get("FELIX_DIR", "/var/local/felix"), vocab: get("FELIX_VOCAB", "/mnt/us/system/vocabulary/vocab.db"), books: get("FELIX_BOOKS", "/var/local/cc.db"), clippings: get("FELIX_CLIPS", "/mnt/us/documents/My Clippings.txt"), zone: Zone::parse(zone.trim()), now }
     }
     pub fn state(&self, name: &str) -> PathBuf { self.home.join("state").join(name) }
     pub fn settings(&self) -> PathBuf { self.home.join("settings") }
@@ -33,12 +35,12 @@ fn open(file: &Path) -> Option<Connection> {
     Some(c)
 }
 
-pub struct Lookup { time: i64, word: String, stem: String, lang: String, sentence: String, book: String, author: String }
+pub struct Lookup { time: i64, word: String, stem: String, lang: String, sentence: String }
 
 /// The same key as in Felix: wander and wandering are one word.
 fn key(l: &Lookup) -> String { format!("{}:{}", l.lang.split('-').next().unwrap_or("").to_lowercase(), if l.stem.is_empty() { &l.word } else { &l.stem }.to_lowercase()) }
 
-pub struct Word { pub key: String, pub word: String, pub times: u32, last: usize }
+pub struct Word { pub key: String, pub word: String, last: usize }
 
 /// The newest lookup's time, to see whether anything is new.
 pub fn newest(p: &Place) -> i64 {
@@ -47,31 +49,46 @@ pub fn newest(p: &Place) -> i64 {
 
 fn lookups(p: &Place, from: i64) -> Vec<Lookup> {
     let Some(c) = open(&p.vocab) else { return vec![] };
-    let sql = "select l.timestamp/1000, w.word, coalesce(w.stem,''), coalesce(w.lang,''), coalesce(l.usage,''), coalesce(b.title,''), coalesce(b.authors,'') from LOOKUPS l join WORDS w on w.id=l.word_key left join BOOK_INFO b on b.id=l.book_key where l.timestamp>=?1 and w.word<>'' order by l.timestamp";
+    let sql = "select l.timestamp/1000, w.word, coalesce(w.stem,''), coalesce(w.lang,''), coalesce(l.usage,'') from LOOKUPS l join WORDS w on w.id=l.word_key where l.timestamp>=?1 and w.word<>'' order by l.timestamp";
     let Ok(mut q) = c.prepare(sql) else { return vec![] };
     let tidy = |s: String| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    q.query_map([from * 1000], |r| Ok(Lookup { time: r.get(0)?, word: tidy(r.get(1)?), stem: tidy(r.get(2)?), lang: r.get(3)?, sentence: tidy(r.get(4)?), book: tidy(r.get(5)?), author: tidy(r.get(6)?) }))
+    q.query_map([from * 1000], |r| Ok(Lookup { time: r.get(0)?, word: tidy(r.get(1)?), stem: tidy(r.get(2)?), lang: r.get(3)?, sentence: tidy(r.get(4)?) }))
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default()
 }
 
 /// "Writer, Anna" is how the library sorts it.
-fn author(s: &str) -> String {
+pub fn author(s: &str) -> String {
     match s.split_once(", ") { Some((b, a)) if !a.contains(',') && !s.contains(['&', ';']) => format!("{a} {b}"), _ => s.into() }
 }
 
-fn book_list(p: &Place) -> Vec<Book> {
+pub fn entries(p: &Place, most: u32) -> Vec<Entry> {
     let Some(c) = open(&p.books) else { return vec![] };
     let _ = c.execute("attach ?1 as v", [p.vocab.to_string_lossy()]);
     // The same rule as in sync.sh: no dictionaries, samples, scripts or text files.
-    let sql = "select p_titles_0_nominal, coalesce(p_credits_0_name_collation,''), cast(coalesce(p_percentFinished,0) as real), coalesce(p_thumbnail,'') from Entries where p_type='Entry:Item' and p_location is not null and p_lastAccess>0 and p_titles_0_nominal<>'' and coalesce(p_cdeType,'')<>'EBSP' and coalesce(p_mimeType,'') not like 'text/%' and p_cdeKey not in (select id from v.DICT_INFO) order by p_lastAccess desc limit 200";
+    let sql = "select p_cdeKey, p_titles_0_nominal, coalesce(p_credits_0_name_collation,''), p_location, cast(coalesce(p_percentFinished,0) as real), cast(p_lastAccess as int) from Entries where p_type='Entry:Item' and p_location is not null and p_lastAccess>0 and p_titles_0_nominal<>'' and coalesce(p_cdeType,'')<>'EBSP' and coalesce(p_mimeType,'') not like 'text/%' and p_cdeKey not in (select id from v.DICT_INFO) order by p_lastAccess desc limit ?1";
     let Ok(mut q) = c.prepare(sql) else { return vec![] };
-    q.query_map([], |r| {
-        let (title, by, percent, cover): (String, String, f64, String) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
-        Ok(Book { title, author: author(&by), percent: percent.clamp(0.0, 100.0) as u32, cover: Some(cover).filter(|c| c.starts_with('/') && Path::new(c).is_file()) })
-    })
-    .map(|rows| rows.flatten().collect())
-    .unwrap_or_default()
+    q.query_map([most], |r| Ok(Entry { key: r.get(0)?, title: r.get(1)?, author: author(&r.get::<_, String>(2)?), file: r.get(3)?, percent: r.get::<_, f64>(4)?.clamp(0.0, 100.0), opened: r.get(5)? }))
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+}
+fn book_list(p: &Place) -> Vec<Book> { entries(p, 200).into_iter().map(|e| Book { title: e.title, author: e.author, percent: e.percent as u32 }).collect() }
+/// The book being read.
+pub fn last_opened(p: &Place) -> Option<Entry> { entries(p, 1).pop() }
+/// Every book there, to count which can be read.
+pub fn all_entries(p: &Place) -> Vec<Entry> { entries(p, 1000) }
+
+/// Every word ever looked up, and as a dictionary has it, in small letters.
+pub fn looked_words(p: &Place) -> HashSet<String> { lookups(p, 0).into_iter().flat_map(|l| [l.word.to_lowercase(), l.stem.to_lowercase()]).filter(|w| !w.is_empty()).collect() }
+/// Those the owner never wants to see.
+pub fn hidden_words(p: &Place) -> HashSet<String> { Settings::read(&p.settings()).hidden.iter().map(|k| k.split_once(':').map_or(k.as_str(), |x| x.1).to_string()).collect() }
+
+/// What was looked up in this book, newest first.
+pub fn looked_in(p: &Place, e: &Entry) -> Vec<Looked> {
+    let Some(c) = open(&p.vocab) else { return vec![] };
+    let sql = "select l.timestamp/1000, cast(coalesce(l.pos,'') as text), w.word, coalesce(l.usage,'') from LOOKUPS l join WORDS w on w.id=l.word_key join BOOK_INFO b on b.id=l.book_key where w.word<>'' and (b.asin=?1 or coalesce(b.asin,'')='' and b.title=?2) order by l.timestamp desc limit 300";
+    let Ok(mut q) = c.prepare(sql) else { return vec![] };
+    q.query_map([&e.key, &e.title], |r| Ok(Looked { time: r.get(0)?, at: r.get::<_, String>(1)?.parse().ok(), word: r.get(2)?, sentence: r.get(3)? })).map(|rows| rows.flatten().collect()).unwrap_or_default()
 }
 
 fn unhex(s: &str) -> String {
@@ -79,15 +96,17 @@ fn unhex(s: &str) -> String {
     String::from_utf8_lossy(&b).into_owned()
 }
 
-/// What Felix's last answer said: meanings of studied words, books finished this year, words learned.
+/// What Felix's last answer said: Vietnamese meanings, books finished this year, words learned.
 #[derive(Default)]
-struct Known { words: HashMap<String, (String, String, bool)>, finished: Vec<String>, learned: u32 }
+struct Known { words: HashMap<String, String>, finished: Vec<String>, learned: u32 }
 fn known(p: &Place) -> Known {
     let mut out = Known::default();
     for l in std::fs::read_to_string(p.state("answer")).unwrap_or_default().lines() {
         let f: Vec<&str> = l.split(' ').collect();
         match f[..] {
-            ["word", k, meaning, reading, learned] => { out.words.insert(unhex(k), (unhex(meaning.trim_start_matches('-')), unhex(reading.trim_start_matches('-')), learned == "1")); }
+            // A studied word's own meaning goes before the one the AI gave.
+            ["word", k, meaning, _, _] if meaning != "-" => { out.words.insert(unhex(k), unhex(meaning)); }
+            ["gloss", k, _, vi] => { out.words.entry(unhex(k)).or_insert(unhex(vi)); }
             ["finished", t] => out.finished.push(unhex(t)),
             ["learned", n] => out.learned = n.parse().unwrap_or(0),
             _ => {}
@@ -126,6 +145,8 @@ pub fn around(sentence: &str, word: &str, max: usize) -> [String; 3] {
 
 const COMMON: &str = " a about after again all also always am an and any are as at away back be because been before being but by came can come could day did do does down each even ever every few first for from get give go good had has have he her here him his how i if in into is it its just know last let like little long look made make many me more most much must my never new no not now of off old on once one only or other our out over own right said same say see she should so some still such take than that the their them then there these they thing think this those through time to too two under up upon us very was way we well went were what when where which while who why will with would year yes you your 的 了 是 我 你 他 她 不 在 有 和 就 也 都 这 那 一 个 们 ";
 
+fn vietnamese(l: &Lookup) -> bool { l.lang.starts_with("vi") || l.word.to_lowercase().chars().any(|c| matches!(c as u32, 0x1ea0..=0x1ef9) || "ăđơư".contains(c)) }
+
 pub struct All {
     looked: Vec<Lookup>,
     /// Newest first.
@@ -148,8 +169,8 @@ impl All {
         for (i, l) in looked.iter().enumerate() {
             let k = key(l);
             match at.get(&k) {
-                Some(n) => { words[*n].times += 1; words[*n].last = i }
-                None => { at.insert(k.clone(), words.len()); words.push(Word { key: k, word: if l.stem.is_empty() { l.word.clone() } else { l.stem.clone() }, times: 1, last: i }) }
+                Some(n) => { words[*n].last = i }
+                None => { at.insert(k.clone(), words.len()); words.push(Word { key: k, word: if l.stem.is_empty() { l.word.clone() } else { l.stem.clone() }, last: i }) }
             }
         }
         words.retain(|w| !COMMON.contains(&format!(" {} ", w.word.to_lowercase())) && !s.hidden.contains(&w.key));
@@ -157,59 +178,17 @@ impl All {
         All { looked, words, known: known(p), books: book_list(p), minutes: minutes(p), from: since.max(year) }
     }
 
-    fn time(&self, w: &Word) -> i64 { self.looked[w.last].time }
-
-    /// The words that may be on a picture now, by the setting.
-    pub fn choice(&self, p: &Place, s: &Settings) -> Vec<&Word> {
-        if let Some(k) = self.words.iter().find(|w| Some(&w.key) == s.keep.as_ref()) { return vec![k] }
-        let last = self.words.first().map_or(0, |w| p.zone.reading_day(self.time(w)));
-        let from = match s.words { Words::Night => last, Words::Week => p.zone.reading_day(p.now) - 6, Words::All => i64::MIN };
-        let out: Vec<&Word> = self.words.iter().filter(|w| p.zone.reading_day(self.time(w)) >= from).collect();
-        // Nothing read this week: better the last evening than an empty screen.
-        if out.is_empty() { self.words.iter().filter(|w| p.zone.reading_day(self.time(w)) == last).collect() } else { out }
+    /// The words looked up last, as they stood in the sentence, with the Vietnamese. Newest first.
+    pub fn lately(&self, most: usize) -> Vec<(String, String, String)> {
+        self.words.iter().map(|w| (w, &self.looked[w.last])).filter(|(_, l)| !vietnamese(l)).take(most)
+            .map(|(w, l)| (l.word.clone(), l.sentence.clone(), self.known.words.get(&w.key).cloned().unwrap_or_default())).collect()
     }
 
-    pub fn is_chinese(w: &Word) -> bool { w.word.chars().any(is_cjk) }
-
-    pub fn card(&self, p: &Place, s: &Settings, word: Option<&Word>) -> Card {
+    pub fn card(&self, p: &Place, note: Note) -> Card {
         let today = p.zone.day(p.now);
         let (y, m, _) = days::date(today);
         let january = days::number(y, 1, 1);
-        let mut c = Card::default();
-        c.reading_now = self.books.first().cloned().unwrap_or_default();
-        let meaning = |k: &str| self.known.words.get(k).map(|w| w.0.clone()).unwrap_or_default();
-        if let Some(w) = word {
-            let l = &self.looked[w.last];
-            c.word = w.word.clone();
-            c.key = w.key.clone();
-            c.sentence = around(&l.sentence, &l.word, if All::is_chinese(w) { 44 } else { 130 });
-            if let Some((a, b, _)) = self.known.words.get(&w.key) { c.meaning = a.clone(); c.reading = b.clone() }
-            c.book = self.books.iter().find(|b| b.title == l.book).cloned().unwrap_or(Book { title: l.book.clone(), author: author(&l.author), ..Default::default() });
-            c.others = self.words.iter().filter(|o| o.key != w.key && self.looked[o.last].book == l.book).take(9).map(|o| (o.word.clone(), meaning(&o.key))).collect();
-            // Steady for a word, so that its mountains stay the same.
-            c.seed = w.key.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619)) % 100000;
-        }
-        let mut again: Vec<&Word> = self.words.iter().filter(|w| w.times > 1).collect();
-        again.sort_by_key(|w| std::cmp::Reverse(w.times));
-        c.repeated = again.iter().take(9).map(|w| (w.word.clone(), w.times)).collect();
-
-        if let Some(first) = self.words.first() {
-            let t = self.time(first);
-            let (day, now) = (p.zone.reading_day(t), p.zone.reading_day(p.now));
-            let evening = p.zone.hour(t) >= 18 || p.zone.hour(t) < 5;
-            c.night_label = match (now - day, evening) {
-                (0, true) => "Tonight".into(),
-                (0, false) => "Today".into(),
-                (1, true) => "Last night".into(),
-                (1, false) => "Yesterday".into(),
-                _ => { let (_, m, d) = days::date(day); format!("{d} {}", days::MONTHS[m as usize - 1]) }
-            };
-            let night: Vec<&Word> = self.words.iter().filter(|w| p.zone.reading_day(self.time(w)) == day).collect();
-            c.night_count = night.len() as u32;
-            c.night_book = self.looked[first.last].book.clone();
-            c.night = night.iter().map(|w| w.word.clone()).collect();
-        }
-
+        let mut c = Card { note, reading_now: self.books.first().cloned().unwrap_or_default(), ..Default::default() };
         let label = if self.from > january { let (_, m, d) = days::date(self.from); format!("Since {d} {}", days::MONTHS[m as usize - 1]) } else { y.to_string() };
         let mut months = [0; 12];
         for (d, n) in &self.minutes { if *d >= self.from && *d <= today { months[days::date(*d).1 as usize - 1] += n } }
@@ -222,7 +201,6 @@ impl All {
         c.shelf = self.known.finished.clone();
         c.month.finished = std::fs::read_to_string(p.state("answer")).unwrap_or_default().lines().filter_map(|l| l.strip_prefix("finished-this-month ")?.parse().ok()).next().unwrap_or(0);
         c.notice = notice(p);
-        let _ = s;
         c
     }
 }
@@ -264,18 +242,30 @@ pub mod tests {
         let zone = Zone(25200);
         let (vocab, books) = (home.join("vocab.db"), home.join("cc.db"));
         let c = Connection::open(&vocab).unwrap();
-        c.execute_batch("create table WORDS(id text primary key,word text,stem text,lang text); create table LOOKUPS(id text primary key,word_key text,book_key text,usage text,timestamp integer); create table BOOK_INFO(id text primary key,title text,authors text); create table DICT_INFO(id text); insert into BOOK_INFO values('b','A Book','Doe, Jane');").unwrap();
+        c.execute_batch("create table WORDS(id text primary key,word text,stem text,lang text); create table LOOKUPS(id text primary key,word_key text,book_key text,usage text,timestamp integer,pos text); create table BOOK_INFO(id text primary key,title text,authors text,asin text); create table DICT_INFO(id text); insert into BOOK_INFO values('b','A Book','Doe, Jane','k1');").unwrap();
         for (i, (when, word, stem, usage)) in looked.iter().enumerate() {
             let (d, h) = when.split_once(' ').unwrap();
             let (h, m) = h.split_once(':').unwrap();
             let t = zone.start(days::parse(d).unwrap()) + h.parse::<i64>().unwrap() * 3600 + m.parse::<i64>().unwrap() * 60;
-            let lang = if word.chars().any(is_cjk) { "zh" } else { "en" };
+            let lang = if word.chars().any(crate::text::is_cjk) { "zh" } else { "en" };
             c.execute("insert or ignore into WORDS values(?1,?2,?3,?4)", (format!("{lang}:{word}"), word, stem, lang)).unwrap();
-            c.execute("insert into LOOKUPS values(?1,?2,'b',?3,?4)", (i.to_string(), format!("{lang}:{word}"), usage, t * 1000)).unwrap();
+            c.execute("insert into LOOKUPS values(?1,?2,'b',?3,?4,null)", (i.to_string(), format!("{lang}:{word}"), usage, t * 1000)).unwrap();
         }
         let c = Connection::open(&books).unwrap();
         c.execute_batch("create table Entries(p_type,p_location,p_lastAccess,p_titles_0_nominal,p_cdeType,p_mimeType,p_cdeKey,p_credits_0_name_collation,p_percentFinished,p_thumbnail); insert into Entries values('Entry:Item','/x',5,'A Book','EBOK','application/x','k1','Doe, Jane',41.7,''),('Entry:Item','/y',9,'Jobman','PDOC','text/x-shellscript','k2','',0,'');").unwrap();
-        Place { home, vocab, books, zone, now: zone.start(days::parse("2027-01-02").unwrap()) + 21 * 3600 }
+        Place { clippings: home.join("clips.txt"), home, vocab, books, zone, now: zone.start(days::parse("2027-01-02").unwrap()) + 21 * 3600 }
+    }
+
+    pub fn look_up(p: &Place, word: &str, time: i64) {
+        let c = Connection::open(&p.vocab).unwrap();
+        c.execute("insert or ignore into WORDS values(?1,?2,?2,'en')", (format!("en:{word}"), word)).unwrap();
+        c.execute("insert into LOOKUPS values(?1,?2,'b','',?3,null)", (format!("{word}{time}"), format!("en:{word}"), time * 1000)).unwrap();
+    }
+    /// Puts a file in place of the test's book.
+    pub fn open_book(p: &Place, file: &[u8], percent: f64, opened: i64) {
+        let f = p.home.join("book.mobi");
+        std::fs::write(&f, file).unwrap();
+        Connection::open(&p.books).unwrap().execute("update Entries set p_location=?1, p_percentFinished=?2, p_lastAccess=?3 where p_cdeKey='k1'", (f.to_string_lossy(), percent, opened)).unwrap();
     }
 
     #[test]
@@ -295,38 +285,22 @@ pub mod tests {
     }
 
     #[test]
-    fn which_words() {
-        let p = kindle("words", &[("2026-12-20 20:00", "old", "", "x old"), ("2026-12-28 22:00", "glow", "", "to glow"), ("2027-01-01 21:00", "wander", "", "they wander"), ("2027-01-02 00:30", "wandering", "wander", "it was wandering"), ("2027-01-02 00:40", "maple", "", "the maple"), ("2027-01-02 00:41", "the", "", "the")]);
-        let mut s = Settings { since: days::parse("2026-12-28"), ..Default::default() };
-        let names = |s: &Settings| { let a = All::read(&p, s); a.choice(&p, s).iter().map(|w| w.word.clone()).collect::<Vec<_>>().join(" ") };
-        assert_eq!(names(&s), "maple wander", "one evening goes on after midnight; common words are left out");
-        s.words = Words::All;
-        assert_eq!(names(&s), "maple wander glow", "nothing from before the start");
-        s.hidden = vec!["en:maple".into()];
-        assert_eq!(names(&s), "wander glow");
-        s.keep = Some("en:glow".into());
-        assert_eq!(names(&s), "glow");
-        s.keep = Some("en:unknown".into());
-        assert_eq!(names(&s), "wander glow");
-        std::fs::remove_dir_all(&p.home).unwrap();
-    }
-
-    #[test]
     fn a_card_has_everything() {
-        let p = kindle("card", &[("2026-12-28 22:00", "glow", "", "to glow"), ("2027-01-01 21:00", "wander", "", "they wander"), ("2027-01-01 23:30", "wandering", "wander", "it was wandering by")]);
-        let hex = |s: &str| s.bytes().map(|b| format!("{b:02x}")).collect::<String>();
-        std::fs::write(p.state("answer"), format!("saved 5\nword {} {} - 1\nfinished {}\nlearned 3\nfinished-this-month 1\n", hex("en:wander"), hex("đi lang thang"), hex("Đường về phía biển"))).unwrap();
+        let p = kindle("card", &[("2026-12-20 20:00", "old", "", "x old"), ("2026-12-28 22:00", "glow", "", "to glow"), ("2027-01-01 21:00", "wander", "", "they wander"), ("2027-01-01 23:30", "wandering", "wander", "it was wandering by"), ("2027-01-02 00:10", "the", "", "the"), ("2027-01-02 00:20", "mưa", "", "trời mưa"), ("2027-01-02 00:30", "maple", "", "a maple")]);
+        let hex = crate::book::hex;
+        std::fs::write(p.state("answer"), format!("saved 5\nword {} {} - 1\nfinished {}\nlearned 3\nfinished-this-month 1\ngloss {} - {}\ngloss {} - {}\nword {} - - 0\n", hex("en:wander"), hex("đi lang thang"), hex("Đường về phía biển"), hex("en:wander"), hex("other"), hex("en:glow"), hex("toả sáng"), hex("en:glow"))).unwrap();
         std::fs::write(p.state("read-2027-01-01"), "k\n".repeat(35)).unwrap();
         std::fs::write(p.state("read-2026-12-31"), "k\n".repeat(50)).unwrap();
-        let s = Settings { since: days::parse("2026-12-28"), ..Default::default() };
+        let mut s = Settings { since: days::parse("2026-12-28"), ..Default::default() };
         let a = All::read(&p, &s);
-        let c = a.card(&p, &s, a.choice(&p, &s).first().copied());
-        assert_eq!((c.word.as_str(), c.sentence[1].as_str(), c.meaning.as_str(), c.reading.as_str()), ("wander", "wandering", "đi lang thang", ""));
-        assert_eq!((c.book.title.as_str(), c.book.author.as_str(), c.book.percent), ("A Book", "Jane Doe", 41));
-        assert_eq!((c.night_label.as_str(), c.night_count, c.others[0].0.as_str()), ("Last night", 1, "glow"));
-        assert_eq!((c.year.label.as_str(), c.year.minutes, c.year.words, c.year.finished, c.year.learned), ("2027", 35, 1, 1, 3));
+        let said = |a: &All| a.lately(9).iter().map(|(w, s, v)| format!("{w}|{s}|{v}")).collect::<Vec<_>>();
+        assert_eq!(said(&a), ["maple|a maple|", "wandering|it was wandering by|đi lang thang", "glow|to glow|toả sáng"], "none from before the start, no common or Vietnamese words");
+        let c = a.card(&p, Note::default());
+        assert_eq!((c.year.label.as_str(), c.year.minutes, c.year.words, c.year.finished, c.year.learned), ("2027", 35, 4, 1, 3));
         assert_eq!((c.month.name.as_str(), c.month.days.len(), c.month.days[0], c.month.starts, c.month.finished), ("January", 31, 35, 4, 1));
-        assert_eq!(c.reading_now.title, "A Book", "Jobman is no book");
+        assert_eq!((c.reading_now.title.as_str(), c.reading_now.author.as_str(), c.reading_now.percent), ("A Book", "Jane Doe", 41), "Jobman is no book");
+        s.hidden = vec!["en:maple".into()];
+        assert_eq!(said(&All::read(&p, &s)).len(), 2);
         assert!(c.notice.is_none());
         std::fs::write(p.state("last"), (p.now - 3 * 86400).to_string()).unwrap();
         std::fs::write(p.state("failed"), "x\n".repeat(6)).unwrap();
@@ -343,9 +317,9 @@ pub mod tests {
             if gone { p.vocab = "/none".into(); p.books = "/none".into() }
             let s = Settings::default();
             let a = All::read(&p, &s);
-            assert!(a.choice(&p, &s).is_empty());
-            let c = a.card(&p, &s, None);
-            assert!(c.can("year") && c.can("moons") && !c.can("quote") && !c.can("stars") && !c.can("chinese"));
+            assert!(a.lately(5).is_empty());
+            let c = a.card(&p, crate::reading::gather(&p, &s, &a, false, &crate::text::Fonts::new(None)));
+            assert!(c.can("year") && c.can("moons") && !c.can("reading"));
         }
         std::fs::remove_dir_all(&p.home).unwrap();
     }

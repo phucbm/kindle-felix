@@ -69,7 +69,6 @@ impl App {
         self.place.now = Place::from_env().now;
         if page::change(&mut self.settings, &tap, &self.place) {
             let _ = self.settings.save(&self.place.settings());
-            if matches!(tap, Tap::Words(_)) { let _ = self.work.send(Work::Thumbs); }
             let _ = self.work.send(Work::Apply);
         }
         match tap {
@@ -134,7 +133,7 @@ pub fn show() -> Result<(), String> {
     let (work, jobs) = mpsc::channel();
     let _ = work.send(Work::SshState);
     let _ = work.send(Work::Thumbs);
-    let mut app = App { place, settings, facts, view: View::Designs, page: Page { svg: String::new(), zones: vec![] }, before: vec![], fonts: Fonts::new(&[]), strips, work };
+    let mut app = App { place, settings, facts, view: View::Designs, page: Page { svg: String::new(), zones: vec![] }, before: vec![], fonts: Fonts::new(None), strips, work };
     app.draw();
     APP.with(|a| *a.borrow_mut() = Some(app));
     main.on_tapped(|x, y| APP.with(|a| if let Some(a) = a.borrow_mut().as_mut() { a.tap(x, y) }));

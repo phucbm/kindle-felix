@@ -2,13 +2,13 @@
 use crate::art::W;
 use crate::data::Place;
 use crate::designs::NAMES;
-use crate::settings::{Settings, Words};
+use crate::settings::Settings;
 use crate::text::{Align::*, Fonts, run};
 use crate::turn::title;
 use std::collections::HashSet;
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Tap { Close, Clear, Picture(String), Photos(usize), Designs, Words(Words), Screens, Ssh, Update, Sync }
+pub enum Tap { Close, Clear, Picture(String), Photos(usize), Designs, Screens, Ssh, Update, Sync }
 
 /// What the page knows besides the settings.
 #[derive(Clone, Default)]
@@ -106,8 +106,7 @@ pub fn draw(s: &Settings, f: &Facts, view: View, thumbs: &std::path::Path, fonts
         let file = thumbs.join(format!("{}.png", name.replace(':', "-")));
         if f.empty.contains(name) {
             p.out += &format!(r##"<rect x="{x}" y="{y}" width="177" height="234" rx="10" fill="#eee" stroke="#888" stroke-width="2"/>"##);
-            let why = match name.as_str() { "chinese" => "No Chinese words yet", "bookshelf" => "No books yet", _ => "No words yet" };
-            let b = fonts.block(&[run(why, R)], 150.0, 27.0, 27.0, 4, 1.3, true);
+            let b = fonts.block(&[run("No books yet", R)], 150.0, 27.0, 27.0, 4, 1.3, true);
             p.out += &b.svg(fonts, x + 88.5, y + 117.0 - b.height() / 2.0, Center, "#444", "");
         } else if file.is_file() {
             p.out += &format!(r##"<clipPath id="t{i}"><rect x="{x}" y="{y}" width="177" height="234" rx="10"/></clipPath><image clip-path="url(#t{i})" x="{x}" y="{y}" width="177" height="234" xlink:href="{}"/><rect x="{x}" y="{y}" width="177" height="234" rx="10" fill="none" stroke="#888" stroke-width="2"/>"##, crate::text::escape(&file.to_string_lossy()));
@@ -126,16 +125,6 @@ pub fn draw(s: &Settings, f: &Facts, view: View, thumbs: &std::path::Path, fonts
         View::Designs => {
             p.text("Page 1 of 2: designs", R, 30.0, 56.0, 822.0, 560.0, Left, "#000");
             p.link("My photos ›", 1016.0, 822.0, Tap::Photos(0));
-            p.row(856.0, "Words from", "");
-            let mut x = 625.5;
-            p.out += r##"<rect x="625.5" y="869.5" width="389" height="63" rx="14" fill="#fff" stroke="#000" stroke-width="3"/>"##;
-            for (w, name, wide) in [(Words::Night, "Last night", 178.0), (Words::Week, "7 days", 126.0), (Words::All, "All", 85.0)] {
-                let on = s.words == w;
-                if on { p.out += &format!(r##"<rect x="{x}" y="869.5" width="{wide}" height="63" rx="12" fill="#000"/>"##) }
-                p.text(name, S, 29.0, x + wide / 2.0, 901.0, wide, Center, if on { "#fff" } else { "#000" });
-                p.zones.push(([x, 858.0, if w == Words::All { 200.0 } else { wide }, 86.0], Tap::Words(w)));
-                x += wide;
-            }
             p.row(946.0, "Felix sleep screens", "Off brings back the Kindle's own");
             p.switch(946.0, !s.screens_off, Tap::Screens);
             let under = match &f.ssh { None => "One moment…", Some(a) if a.is_empty() => "Turns itself off after one hour", Some(a) => a };
@@ -169,7 +158,6 @@ pub fn change(s: &mut Settings, tap: &Tap, p: &Place) -> bool {
     match tap {
         Tap::Clear => s.selected.clear(),
         Tap::Picture(n) => s.tap(n),
-        Tap::Words(w) if s.words != *w => s.words = *w,
         Tap::Screens => s.screens_off = !s.screens_off,
         _ => return false,
     }
@@ -183,11 +171,11 @@ mod tests {
     use super::*;
     #[test]
     fn every_button_is_where_it_is_drawn() {
-        let fonts = Fonts::new(&[]);
+        let fonts = Fonts::new(None);
         let f = Facts { photos: (0..45).map(|n| format!("p{n:02}")).collect(), version: "7".into(), ssh: Some(String::new()), ..Default::default() };
-        let mut s = Settings { selected: vec!["stars".into()], ..Default::default() };
+        let mut s = Settings { selected: vec!["moons".into()], ..Default::default() };
         let page = draw(&s, &f, View::Designs, std::path::Path::new("/none"), &fonts);
-        for (x, y, t) in [(980.0, 72.0, Some(Tap::Close)), (980.0, 180.0, Some(Tap::Clear)), (145.0, 340.0, Some(Tap::Picture("book-cover".into()))), (927.0, 768.0, Some(Tap::Picture("chinese".into()))), (930.0, 822.0, Some(Tap::Photos(0))), (700.0, 901.0, Some(Tap::Words(Words::Night))), (870.0, 901.0, Some(Tap::Words(Words::Week))), (980.0, 901.0, Some(Tap::Words(Words::All))), (970.0, 990.0, Some(Tap::Screens)), (970.0, 1080.0, Some(Tap::Ssh)), (850.0, 1171.0, Some(Tap::Update)), (900.0, 1364.0, Some(Tap::Sync)), (300.0, 1260.0, None)] {
+        for (x, y, t) in [(980.0, 72.0, Some(Tap::Close)), (980.0, 180.0, Some(Tap::Clear)), (145.0, 340.0, Some(Tap::Picture("reading".into()))), (732.0, 340.0, Some(Tap::Picture("bookshelf".into()))), (930.0, 822.0, Some(Tap::Photos(0))), (700.0, 901.0, None), (970.0, 990.0, Some(Tap::Screens)), (970.0, 1080.0, Some(Tap::Ssh)), (850.0, 1171.0, Some(Tap::Update)), (900.0, 1364.0, Some(Tap::Sync)), (300.0, 1260.0, None)] {
             assert_eq!(page.tap(x, y), t, "{x} {y}");
         }
         for (i, a) in page.zones.iter().enumerate() { for b in &page.zones[i + 1..] {
@@ -199,7 +187,7 @@ mod tests {
         let p = crate::data::tests::kindle("page", &[]);
         s.changed = p.now + 100;
         assert!(change(&mut s, &Tap::Picture("year".into()), &p) && s.changed == p.now + 101 && s.selected.len() == 2);
-        assert!(!change(&mut s, &Tap::Words(Words::Night), &p) && !change(&mut s, &Tap::Sync, &p));
+        assert!(!change(&mut s, &Tap::Sync, &p));
         std::fs::remove_dir_all(&p.home).unwrap();
     }
 }

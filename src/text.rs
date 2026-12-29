@@ -1,5 +1,5 @@
 //! Text for the pictures: measured, broken into lines and put into an SVG.
-use resvg::usvg::fontdb::{Database, ID};
+use resvg::usvg::fontdb::{Database, ID, Source};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -9,9 +9,11 @@ pub struct Run {
     pub text: String,
     pub font: &'static str,
     pub underline: bool,
+    /// Drawn with a thicker pen: the handwriting has one weight only.
+    pub bold: bool,
 }
 pub fn run(text: &str, font: &'static str) -> Run {
-    Run { text: text.into(), font, underline: false }
+    Run { text: text.into(), font, underline: false, bold: false }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -30,18 +32,19 @@ pub struct Fonts {
 
 macro_rules! fonts { ($($n:literal),*) => { &[$(include_bytes!(concat!("../fonts/", $n, ".ttf")) as &[u8]),*] } }
 static FILES: &[&[u8]] = fonts!(
-    "Inter-Regular", "Inter-SemiBold", "Inter-Bold", "Literata-Regular", "Literata-Medium", "Literata-SemiBold", "Literata-Bold",
-    "Literata-Italic", "Literata-BoldItalic", "Playfair-Medium", "Playfair-SemiBold", "Playfair-Bold", "Playfair-ExtraBoldItalic"
+    "Felix-Hand", "Felix-Phonetics", "Inter-Regular", "Inter-SemiBold", "Inter-Bold", "Literata-Regular", "Literata-SemiBold", "Literata-Bold", "Playfair-SemiBold", "Playfair-Bold"
 );
+static CHINESE: &[u8] = include_bytes!("../fonts/Felix-Chinese.ttf");
 
 impl Fonts {
-    /// `chinese`: font files of the Kindle itself, used for what ours don't have.
-    pub fn new(chinese: &[String]) -> Fonts {
+    /// `chinese`: None when there is none to write. Otherwise ours, and these files of the Kindle itself
+    /// for the rare characters ours doesn't have.
+    pub fn new(chinese: Option<&[String]>) -> Fonts {
         let mut db = Database::new();
-        for f in FILES {
-            db.load_font_data(f.to_vec());
+        for f in FILES.iter().chain(chinese.map(|_| &CHINESE)) {
+            db.load_font_source(Source::Binary(Arc::new(*f)));
         }
-        for f in chinese {
+        for f in chinese.unwrap_or_default() {
             let _ = db.load_font_file(f);
         }
         db.set_serif_family("Literata-Regular");
@@ -61,15 +64,18 @@ impl Fonts {
         })?
     }
 
+    #[cfg(test)]
     pub fn has(&self, c: char) -> bool {
         self.all.iter().any(|id| self.advance(*id, c).is_some())
     }
+
+    pub fn own(&self, font: &str, c: char) -> bool { self.ids.get(font).is_some_and(|id| self.advance(*id, c).is_some()) }
 
     pub fn width(&self, text: &str, font: &str, size: f32) -> f32 {
         let own = self.ids.get(font).copied();
         text.chars()
             .filter(|c| !matches!(*c as u32, 0x300..=0x36f))
-            .map(|c| own.and_then(|id| self.advance(id, c)).or_else(|| self.all.iter().find_map(|id| self.advance(*id, c))).unwrap_or(0.6))
+            .map(|c| own.and_then(|id| self.advance(id, c)).or_else(|| self.all.iter().find_map(|id| self.advance(*id, c))).unwrap_or(if is_cjk(c) { 1.0 } else { 0.6 }))
             .sum::<f32>()
             * size
     }
@@ -248,7 +254,8 @@ impl Block {
             let anchor = match align { Align::Left => "start", Align::Center => "middle", Align::Right => "end" };
             out += &format!(r#"<text xml:space="preserve" x="{x:.1}" y="{y:.1}" font-size="{:.1}" fill="{fill}" text-anchor="{anchor}" {more}>"#, self.size);
             for r in line {
-                out += &format!(r#"<tspan font-family="{}">{}</tspan>"#, r.font, escape(&r.text));
+                let pen = if r.bold { format!(r#" stroke="{fill}" stroke-width="{:.2}" stroke-linejoin="round""#, self.size * 0.04) } else { String::new() };
+                out += &format!(r#"<tspan font-family="{}"{pen}>{}</tspan>"#, r.font, escape(&r.text));
             }
             out += "</text>";
             let mut at = start;
@@ -275,7 +282,7 @@ mod tests {
 
     #[test]
     fn breaks_and_fits() {
-        let f = Fonts::new(&[]);
+        let f = Fonts::new(None);
         let b = f.block(&[run("Rain on a half-open window tells a slow ", "Literata-Regular"), run("constellation", "Literata-Bold"), run(".", "Literata-Regular")], 500.0, 80.0, 30.0, 9, 1.3, false);
         let l = joined(&b);
         assert!(l.iter().any(|x| x.ends_with("constellation.")), "the full stop stays with its word: {l:?}");
@@ -284,7 +291,7 @@ mod tests {
     }
     #[test]
     fn one_long_word_shrinks_and_too_much_is_cut() {
-        let f = Fonts::new(&[]);
+        let f = Fonts::new(None);
         let b = f.block(&[run("Pneumonoultramicroscopicsilicovolcanoconiosis", "Playfair-Bold")], 700.0, 176.0, 28.0, 1, 1.1, false);
         assert!(b.size < 60.0 && f.line_width(&b.lines[0], b.size) <= 700.0);
         let long = "word ".repeat(400);
@@ -294,13 +301,13 @@ mod tests {
     }
     #[test]
     fn vietnamese_is_there_and_nothing_breaks_the_svg() {
-        let f = Fonts::new(&[]);
+        let f = Fonts::new(None);
         assert!("ắằẳẵặẾỄộửưđĐỷ“”…".chars().all(|c| f.has(c)));
         assert_eq!(escape("a<b & \"c\"\u{0}"), "a&lt;b &amp; &quot;c&quot;");
     }
     #[test]
     fn chinese_breaks_anywhere_but_not_before_a_full_stop() {
-        let f = Fonts::new(&[]);
+        let f = Fonts::new(None);
         for w in 100..400 {
             let b = f.block(&[run("我觉得这本书很有意思。你觉得呢？", "Literata-Regular")], w as f32, 40.0, 40.0, 20, 1.4, false);
             assert!(joined(&b).iter().all(|l| !l.starts_with(['。', '？'])));

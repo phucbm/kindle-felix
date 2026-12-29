@@ -1,44 +1,78 @@
 //! Made-up and hard cases, to look at: `felix-app samples <folder> [Chinese font files]`.
+use crate::ahead::Next;
 use crate::designs::*;
+use crate::reading::{Note, Quote, Seen, fits};
+use crate::text::Fonts;
 
-fn s(a: &str, b: &str, c: &str) -> [String; 3] { [a.into(), b.into(), c.into()] }
-fn pairs(l: &[(&str, &str)]) -> Vec<(String, String)> { l.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() }
+fn next(l: &[[&str; 4]]) -> Vec<Next> {
+    let f = Fonts::new(None);
+    let all: Vec<Next> = l.iter().enumerate().map(|(at, [w, r, m, v])| Next { at, word: w.to_string(), base: w.to_string(), reading: r.to_string(), meaning: m.to_string(), vi: v.to_string() }).collect();
+    all.into_iter().filter(|w| fits(w, &f)).take(8).collect()
+}
+fn quote(text: &str, book: &str, author: &str) -> Quote { Quote { text: text.into(), book: book.into(), author: author.into(), mark: String::new() } }
+fn seen(l: &[[&str; 3]]) -> Vec<Seen> { l.iter().map(|[w, s, v]| Seen { word: w.to_string(), sentence: s.to_string(), vi: v.to_string() }).collect() }
+fn books(l: &[(&str, u32)]) -> Vec<(String, u32)> { l.iter().map(|(t, p)| (t.to_string(), *p)).collect() }
 
 pub fn all() -> Vec<(&'static str, Card)> {
     let mut days = vec![0; 31];
     for (i, m) in [35, 0, 62, 80, 90, 74, 55, 0, 48, 52, 77, 20, 40, 33, 95, 28, 46, 90, 45, 0, 70, 58].into_iter().enumerate() { days[i] = m }
+    let coming = [
+        ["lantern", "/ˈlæntən/", "a lamp you can carry", "đèn lồng"], ["hoarse", "/hɔːs/", "rough, of a voice", "khàn"],
+        ["thicket", "/ˈθɪkɪt/", "a group of close bushes", "bụi rậm"], ["murmur", "/ˈmɜːmə/", "a soft, low sound", "tiếng rì rầm"],
+        ["gangway", "/ˈɡæŋweɪ/", "a bridge onto a ship", "cầu lên tàu"], ["treasure", "/ˈtrɛʒə/", "a thing of great worth", "kho báu"],
+        ["whereabouts", "/ˌweərəˈbaʊts/", "the place where someone is", "nơi ở hiện tại"], ["sodden", "/ˈsɒdn/", "wet all through", "ướt sũng"],
+    ];
+    let lately = seen(&[
+        ["glow", "Far below them the harbour began to glow like a bed of old coals.", "rực sáng"], ["pebbles", "She filled both pockets with pebbles before the walk home.", "sỏi"],
+        ["ferry", "The last ferry had left an hour ago, and nobody was on the pier.", "phà"], ["hinge", "The gate hung on one hinge and sang in the wind.", "bản lề"], ["maple", "An old maple stood where the road came down to the water.", ""],
+        ["tide", "They waited for the tide to turn.", "thuỷ triều"], ["windmill", "Nobody had painted the windmill since the war.", "cối xay gió"], ["ember", "One ember was still red.", "than hồng"],
+    ]);
+    let quotes = vec![
+        quote("Ai cũng có một bến tàu để trở về, chỉ là có người quên mất đường đi, còn có người thì chưa bao giờ rời khỏi nó.", "Đường về phía biển", "Lê An"),
+        quote("A quiet garden is never empty: it is only waiting for someone who has time.", "The Quiet Garden", "A. Writer"),
+        quote("Muốn đi xa thì phải biết ngồi yên.", "Những dòng sông nhỏ", "Trần Bình"),
+    ];
+    let shelf5 = books(&[("The Example", 34), ("Đường về phía biển", 61), ("A Map of Small Rivers", 6), ("Letters to a Gardener", 100), ("远山", 0)]);
     let base = Card {
-        word: "lighthouse".into(),
-        sentence: s("They walked along the shore until the light of the old ", "lighthouse", " was only a thin line on the water."),
-        book: Book { title: "The Example".into(), author: "A. Writer".into(), percent: 34, cover: None },
-        others: pairs(&[("glow", ""), ("lantern", "đèn lồng"), ("shimmering", ""), ("meadow", "đồng cỏ"), ("maple", "")]),
-        repeated: vec![("pebble".into(), 3), ("fern".into(), 3), ("wander".into(), 3)],
-        night: ["lighthouse", "glow", "shimmering", "thunderstorm", "northern", "snowflake", "meadow", "lantern", "windmill", "maple", "tide"].map(String::from).to_vec(),
-        night_label: "Last night".into(), night_count: 26, night_book: "The Example".into(),
+        note: Note { books: shelf5.clone(), words: next(&coming), quotes: vec![quotes[1].clone()], seen: lately.clone() },
         year: Year { label: "2027".into(), finished: 6, minutes: 2710, words: 412, learned: 38, months: [640, 420, 310, 0, 510, 830, 0, 0, 0, 0, 0, 0], month: 5 },
         month: Month { name: "January".into(), days, starts: 4, finished: 2 },
         shelf: ["Đường về phía biển", "The Quiet Garden", "远山", "A Map of Small Rivers", "Letters to a Gardener", "Tides"].map(String::from).to_vec(),
-        reading_now: Book { title: "The Example".into(), author: "A. Writer".into(), percent: 34, cover: None },
-        seed: 20261229,
-        ..Default::default()
+        reading_now: Book { title: "The Example".into(), author: "A. Writer".into(), percent: 34 },
+        notice: None,
     };
-    let studied = Card { meaning: "ngọn hải đăng (tháp có đèn dẫn đường cho tàu thuyền)".into(), reading: "/ˈlaɪthaʊs/".into(), notice: Some("Not synced since Monday".into()), ..base.clone() };
-    let vietnamese = Card {
-        word: "nghiêng ngả".into(),
-        sentence: s("Những chuyến xe cũ kỹ chở đầy khách cứ thế ", "nghiêng ngả", " đi qua những khúc cua gấp, bụi đường cuốn lên mù mịt phía sau, chẳng ai buồn nói với ai một lời…"),
-        meaning: "lắc lư, không vững".into(),
-        book: Book { title: "Những ngày rất dài ở một thị trấn nhỏ miền Trung không ai còn nhớ tên".into(), author: "Nguyễn Thị Phương Uyên và nhiều tác giả khác".into(), percent: 100, cover: None },
-        seed: 7, ..base.clone()
-    };
-    let chinese = Card {
-        word: "觉得".into(), sentence: s("我", "觉得", "这本书很有意思。"), meaning: "cảm thấy, nghĩ rằng".into(), reading: "jué de · giác đắc".into(),
-        book: Book { title: "远山".into(), author: "林远".into(), percent: 61, cover: None }, seed: 99,
-        night: ["觉得", "意思", "已经", "突然"].map(String::from).to_vec(), night_book: "远山".into(), night_count: 4, night_label: "Yesterday".into(), ..base.clone()
-    };
-    let long = Card {
-        word: "incomprehensibilities".into(), sentence: s("…because of the endless ", "incomprehensibilities", " & <odd> \"marks\" he'd written down, page after page, in a hand that nobody else in the house could read, least of all…"),
-        repeated: vec![], shelf: (1..=15).map(|n| format!("Book number {n} with a long name")).collect(), year: Year { label: "Since 28 December".into(), ..base.year.clone() }, seed: 4, ..base.clone()
-    };
-    let nothing = Card { year: Year { label: "2028".into(), ..Default::default() }, month: Month { name: "September".into(), days: vec![0; 30], starts: 6, finished: 0 }, ..Default::default() };
-    vec![("plain", base), ("studied", studied), ("vietnamese", vietnamese), ("chinese", chinese), ("long", long), ("nothing", nothing)]
+    let with = |n: Note| Card { note: n, ..base.clone() };
+    let mut rotated = shelf5.clone();
+    rotated.rotate_right(1);
+    let chinese = with(Note {
+        books: rotated,
+        words: next(&[
+            ["灯笼", "dēnglong", "用纸或布做的灯", "đèn lồng"], ["沙哑", "shāyǎ", "声音低，不清楚", "khàn khàn"], ["码头", "mǎtóu", "船停靠的地方", "bến tàu"], ["慢吞吞", "màntūntūn", "很慢的样子", "chậm rì rì"],
+            ["绿油油", "lǜyóuyóu", "很绿，很好看", "xanh mướt"], ["徘徊", "páihuái", "走来走去", "đi đi lại lại"], ["不知所措", "bùzhī suǒcuò", "不知道应该怎么做才好", "lúng túng"], ["潮湿", "cháoshī", "水分很多", "ẩm ướt"],
+        ]),
+        quotes: vec![quote("山不走过来，我们就走过去；路远一点，也没有关系。", "远山", "林远")],
+        seen: seen(&[["突然", "天突然黑了，外面开始下大雨，路上一个人也没有。", "đột nhiên"], ["觉得", "他觉得这个地方很熟悉。", "cảm thấy"], ["奇怪", "门口站着一个奇怪的老人。", "kỳ lạ"], ["安静", "晚上的山里非常安静。", "yên tĩnh"], ["意思", "她不明白这句话的意思。", "ý nghĩa"]]),
+    });
+    let vietnamese = with(Note { books: books(&[("Đường về phía biển", 61), ("The Example", 34), ("Tides", 2)]), words: vec![], quotes: quotes.clone(), seen: lately.clone() });
+    let long_words = with(Note {
+        books: books(&[("Những ngày rất dài ở một thị trấn nhỏ miền Trung không ai còn nhớ tên", 100), ("The Unreasonable and Entirely Unnecessary History of Umbrellas", 99), ("Pneumonoultramicroscopicsilicovolcanoconiosis", 1), ("一个很长很长很长的故事和它的第二个名字", 45), ("X", 0)]),
+        words: next(&[
+            ["incomprehensible", "/ɪnˌkɒmprɪˈhɛnsɪb(ə)l/", "impossible to understand at all", "không thể hiểu nổi"], ["notwithstanding", "/ˌnɒtwɪðˈstændɪŋ/", "in spite of what was just said", "mặc dù, bất chấp điều đó"],
+            ["conscientiousness", "/ˌkɒnʃɪˈɛnʃəsnəs/", "taking great care with one's work", "tính tận tâm, chu đáo"], ["unquestioningly", "/ʌnˈkwɛstʃənɪŋli/", "without asking or doubting", "một cách mù quáng"],
+            ["characteristically", "/ˌkærəktəˈrɪstɪk(ə)li/", "too long to stand beside its sound", "x"], ["counterbalanced", "/ˌkaʊntəˈbælənst/", "made equal by a weight across", "được làm cho cân bằng"],
+            ["straightforward", "/ˌstreɪtˈfɔːwəd/", "simple and easy to understand", "đơn giản, thẳng thắn"], ["wholeheartedly", "/ˌhəʊlˈhɑːtɪdli/", "with all one's heart and mind", "hết lòng, toàn tâm toàn ý"], ["disembarkation", "/ˌdɪsɛmbɑːˈkeɪʃn/", "the act of leaving a big ship", "việc rời tàu, lên bờ"],
+        ]),
+        quotes: vec![quote("Nothing is quite as heavy as the umbrella you carried all day and didn't need & \"left\" on <the> bus.", "The Unreasonable and Entirely Unnecessary History of Umbrellas", "Bartholomew Featherstonehaugh-Cholmondeley")],
+        seen: seen(&[
+            ["incomprehensibilities", "…because of the endless incomprehensibilities & <odd> \"marks\" he'd written down, page after page, in a hand that nobody else in the house could read.", "những điều không thể nào hiểu nổi được đâu nhé"], ["a", "a", ""], ["gone", "The word is not in its sentence.", "đi mất"],
+        ]),
+    });
+    let few = with(Note { words: next(&coming[..3]), ..base.note.clone() });
+    let offline = Card { notice: Some("Not synced since Monday".into()), ..with(Note { words: vec![], quotes: vec![], seen: seen(&[]).into_iter().chain(lately.iter().map(|s| Seen { vi: String::new(), ..s.clone() })).collect(), ..base.note.clone() }) };
+    let no_quotes = with(Note { quotes: vec![], ..base.note.clone() });
+    let one_book = Card { notice: Some("Not synced since 28 December".into()), ..with(Note { books: books(&[("Tides", 12)]), ..base.note.clone() }) };
+    let no_books = with(Note { books: vec![], words: vec![], ..base.note.clone() });
+    let nothing = Card { year: Year { label: "2028".into(), ..Default::default() }, month: Month { name: "September".into(), days: vec![0; 30], starts: 6, finished: 0 }, note: Note { books: books(&[("Tides", 0)]), ..Default::default() }, ..Default::default() };
+    let many = Card { note: Note::default(), shelf: (1..=15).map(|n| format!("Book number {n} with a long name")).collect(), year: Year { label: "Since 28 December".into(), ..base.year.clone() }, ..base.clone() };
+    vec![("english", base), ("chinese", chinese), ("vietnamese", vietnamese), ("long", long_words), ("few", few), ("offline", offline), ("noquotes", no_quotes), ("onebook", one_book), ("nobooks", no_books), ("nothing", nothing), ("many", many)]
 }
