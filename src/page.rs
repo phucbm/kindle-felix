@@ -106,7 +106,7 @@ pub fn draw(s: &Settings, f: &Facts, view: View, thumbs: &std::path::Path, fonts
         let file = thumbs.join(format!("{}.png", name.replace(':', "-")));
         if f.empty.contains(name) {
             p.out += &format!(r##"<rect x="{x}" y="{y}" width="177" height="234" rx="10" fill="#eee" stroke="#888" stroke-width="2"/>"##);
-            let b = fonts.block(&[run("No books yet", R)], 150.0, 27.0, 27.0, 4, 1.3, true);
+            let b = fonts.block(&[run(if name == "bookshelf" { "No books yet" } else { "Nothing to show yet" }, R)], 150.0, 27.0, 27.0, 4, 1.3, true);
             p.out += &b.svg(fonts, x + 88.5, y + 117.0 - b.height() / 2.0, Center, "#444", "");
         } else if file.is_file() {
             p.out += &format!(r##"<clipPath id="t{i}"><rect x="{x}" y="{y}" width="177" height="234" rx="10"/></clipPath><image clip-path="url(#t{i})" x="{x}" y="{y}" width="177" height="234" xlink:href="{}"/><rect x="{x}" y="{y}" width="177" height="234" rx="10" fill="none" stroke="#888" stroke-width="2"/>"##, crate::text::escape(&file.to_string_lossy()));
@@ -123,15 +123,15 @@ pub fn draw(s: &Settings, f: &Facts, view: View, thumbs: &std::path::Path, fonts
 
     match view {
         View::Designs => {
-            p.text("Page 1 of 2: designs", R, 30.0, 56.0, 822.0, 560.0, Left, "#000");
-            p.link("My photos ›", 1016.0, 822.0, Tap::Photos(0));
-            p.row(946.0, "Felix sleep screens", "Off brings back the Kindle's own");
-            p.switch(946.0, !s.screens_off, Tap::Screens);
+            p.text("Page 1 of 2: designs", R, 30.0, 56.0, 530.0, 560.0, Left, "#000");
+            p.link("My photos ›", 1016.0, 530.0, Tap::Photos(0));
+            p.row(574.0, "Felix sleep screens", "Off brings back the Kindle's own");
+            p.switch(574.0, !s.screens_off, Tap::Screens);
             let under = match &f.ssh { None => "One moment…", Some(a) if a.is_empty() => "Turns itself off after one hour", Some(a) => a };
-            p.row(1036.0, "Wi-Fi SSH", under);
-            p.switch(1036.0, f.ssh.as_ref().is_some_and(|a| !a.is_empty() && !a.starts_with("Failed")), Tap::Ssh);
-            p.row(1126.0, &format!("Version {}", f.version), if f.blocked { "Amazon updates are blocked" } else { "Amazon updates are not blocked" });
-            p.button(1171.0, "Check for update", f.busy, Tap::Update);
+            p.row(664.0, "Wi-Fi SSH", under);
+            p.switch(664.0, f.ssh.as_ref().is_some_and(|a| !a.is_empty() && !a.starts_with("Failed")), Tap::Ssh);
+            p.row(754.0, &format!("Version {}", f.version), if f.blocked { "Amazon updates are blocked" } else { "Amazon updates are not blocked" });
+            p.button(799.0, "Check for update", f.busy, Tap::Update);
         }
         View::Photos(n) => {
             if f.photos.is_empty() {
@@ -175,7 +175,7 @@ mod tests {
         let f = Facts { photos: (0..45).map(|n| format!("p{n:02}")).collect(), version: "7".into(), ssh: Some(String::new()), ..Default::default() };
         let mut s = Settings { selected: vec!["moons".into()], ..Default::default() };
         let page = draw(&s, &f, View::Designs, std::path::Path::new("/none"), &fonts);
-        for (x, y, t) in [(980.0, 72.0, Some(Tap::Close)), (980.0, 180.0, Some(Tap::Clear)), (145.0, 340.0, Some(Tap::Picture("reading".into()))), (732.0, 340.0, Some(Tap::Picture("bookshelf".into()))), (930.0, 822.0, Some(Tap::Photos(0))), (700.0, 901.0, None), (970.0, 990.0, Some(Tap::Screens)), (970.0, 1080.0, Some(Tap::Ssh)), (850.0, 1171.0, Some(Tap::Update)), (900.0, 1364.0, Some(Tap::Sync)), (300.0, 1260.0, None)] {
+        for (x, y, t) in [(980.0, 72.0, Some(Tap::Close)), (980.0, 180.0, Some(Tap::Clear)), (145.0, 340.0, Some(Tap::Picture("reading".into()))), (732.0, 340.0, Some(Tap::Picture("bookshelf".into()))), (930.0, 530.0, Some(Tap::Photos(0))), (700.0, 901.0, None), (700.0, 1100.0, None), (970.0, 618.0, Some(Tap::Screens)), (970.0, 708.0, Some(Tap::Ssh)), (850.0, 799.0, Some(Tap::Update)), (900.0, 1364.0, Some(Tap::Sync)), (300.0, 1260.0, None)] {
             assert_eq!(page.tap(x, y), t, "{x} {y}");
         }
         for (i, a) in page.zones.iter().enumerate() { for b in &page.zones[i + 1..] {
