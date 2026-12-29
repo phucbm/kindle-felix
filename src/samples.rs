@@ -36,7 +36,7 @@ pub fn all() -> Vec<(&'static str, Card)> {
     let shelf5 = books(&[("The Example", 34), ("Đường về phía biển", 61), ("A Map of Small Rivers", 6), ("Letters to a Gardener", 100), ("远山", 0)]);
     let base = Card {
         note: Note {
-            books: shelf5.clone(), author: "A. Writer".into(), words: next(&coming), quotes: vec![quotes[1].clone()], seen: lately.clone(), cost: "0.08".into(), sign: "example.test".into(), top: None,
+            books: shelf5.clone(), author: "A. Writer".into(), words: next(&coming), quotes: vec![quotes[1].clone()], seen: lately.clone(), cost: "0.08".into(), sign: "example.test".into(), updated: "2027/01/22 21:05".into(), top: None,
             brief: brief("previously", "An old keeper found a boat with nobody in it. A lamp was still warm on its floor. He hid the boat from the town, but a girl saw him do it. Now she stands at his door and wants to know why."),
         },
         year: Year { label: "2027".into(), finished: 6, minutes: 2710, words: 412, learned: 38, months: [640, 420, 310, 0, 510, 830, 0, 0, 0, 0, 0, 0], month: 5 },
