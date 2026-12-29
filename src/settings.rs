@@ -2,19 +2,14 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Words { #[default] Night, Week, All }
-
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Settings {
     /// When it was last changed, in seconds: the later change wins.
     pub changed: i64,
     /// Designs and photos ("photo:<name>") in the order they were chosen; none means all.
     pub selected: Vec<String>,
-    pub words: Words,
     pub screens_off: bool,
     pub hidden: Vec<String>,
-    pub keep: Option<String>,
     /// Lookups before this day are never shown or counted.
     pub since: Option<i64>,
     /// Lines from a newer version, kept as they are.
@@ -30,10 +25,10 @@ impl Settings {
             match k {
                 "changed" => out.changed = v.parse().unwrap_or(0),
                 "selected" => out.selected = list(v),
-                "words" => out.words = match v { "week" => Words::Week, "all" => Words::All, _ => Words::Night },
                 "screens" => out.screens_off = v == "off",
                 "hidden" => out.hidden = list(v),
-                "keep" => out.keep = Some(v.to_string()).filter(|v| !v.is_empty()),
+                // Of the pictures of single words, which are gone.
+                "words" | "keep" => {}
                 "since" => out.since = crate::days::parse(v),
                 _ => { out.other.insert(k.into(), v.into()); }
             }
@@ -42,7 +37,7 @@ impl Settings {
     }
     pub fn read(file: &Path) -> Settings { Self::parse(&std::fs::read_to_string(file).unwrap_or_default()) }
     pub fn text(&self) -> String {
-        let mut out = format!("changed={}\nselected={}\nwords={}\nscreens={}\nhidden={}\nkeep={}\n", self.changed, self.selected.join("|"), match self.words { Words::Night => "night", Words::Week => "week", Words::All => "all" }, if self.screens_off { "off" } else { "on" }, self.hidden.join("|"), self.keep.as_deref().unwrap_or(""));
+        let mut out = format!("changed={}\nselected={}\nscreens={}\nhidden={}\n", self.changed, self.selected.join("|"), if self.screens_off { "off" } else { "on" }, self.hidden.join("|"));
         if let Some(d) = self.since { out += &format!("since={}\n", crate::days::text(d)) }
         for (k, v) in &self.other { out += &format!("{k}={v}\n") }
         out
@@ -97,7 +92,8 @@ mod tests {
     #[test]
     fn a_file_and_back() {
         let mut s = Settings::parse("changed=12\nselected=stars|photo:cat\nwords=week\nscreens=off\nhidden=en:tide|zh:的\nkeep=\nsince=2026-12-28\nlater=x=y\n");
-        assert_eq!((s.selected.len(), s.words, s.screens_off, s.hidden.len(), s.keep.clone()), (2, Words::Week, true, 2, None));
+        assert_eq!((s.selected.len(), s.screens_off, s.hidden.len()), (2, true, 2));
+        assert!(!s.text().contains("words="));
         assert_eq!(Settings::parse(&s.text()), s);
         assert!(s.text().contains("later=x=y"));
         s.tap("stars"); s.tap("year");

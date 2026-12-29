@@ -1,6 +1,7 @@
-//! The ten sleep screens: 1072 by 1448, black, white and greys. No text under 28 pixels.
+//! The sleep screens: 1072 by 1448, black, white and greys. The one that follows the book is in reading.rs.
 use crate::art::*;
-use crate::text::{Align::*, Fonts, Run, escape, is_cjk, run};
+use crate::reading::{self, Note};
+use crate::text::{Align::*, Fonts, run};
 
 #[derive(Clone, Default, Debug)]
 pub struct Book {
@@ -30,40 +31,22 @@ pub struct Month {
 /// All that a picture can show.
 #[derive(Clone, Default, Debug)]
 pub struct Card {
-    /// The word's key, as Felix has it.
-    pub key: String,
-    pub word: String,
-    pub sentence: [String; 3],
-    pub meaning: String,
-    pub reading: String,
-    /// The book of the word.
-    pub book: Book,
-    pub others: Vec<(String, String)>,
-    pub repeated: Vec<(String, u32)>,
-    /// The words of the last evening or day of reading, newest first, and how that is called.
-    pub night: Vec<String>,
-    pub night_label: String,
-    pub night_count: u32,
-    pub night_book: String,
+    pub note: Note,
     pub year: Year,
     pub month: Month,
     /// Finished this year, newest first.
     pub shelf: Vec<String>,
     pub reading_now: Book,
-    pub seed: u32,
     /// "Not synced since Monday"
     pub notice: Option<String>,
 }
 
-pub const NAMES: [&str; 10] = ["book-cover", "landscape", "ipad", "year", "quote", "remember", "stars", "moons", "bookshelf", "chinese"];
+pub const NAMES: [&str; 4] = ["reading", "year", "moons", "bookshelf"];
 
 const LIT: &str = "Literata-Regular";
 const LIT_B: &str = "Literata-Bold";
 const LIT_SB: &str = "Literata-SemiBold";
-const LIT_I: &str = "Literata-Italic";
 const PLAY: &str = "Playfair-SemiBold";
-const INTER: &str = "Inter-Regular";
-const INTER_B: &str = "Inter-Bold";
 
 fn plural(n: u32, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
@@ -71,9 +54,6 @@ fn plural(n: u32, one: &str, many: &str) -> String {
 fn time_read(minutes: u32) -> (u32, &'static str) {
     let h = (minutes as f32 / 60.0).round() as u32;
     match (minutes, h) { (1, _) => (1, "minute"), (0..60, _) => (minutes, "minutes"), (_, 1) => (1, "hour"), _ => (h, "hours") }
-}
-fn join(parts: &[&str]) -> String {
-    parts.iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join(", ")
 }
 
 struct Page<'a> {
@@ -92,19 +72,12 @@ impl Page<'_> {
 }
 
 impl Card {
-    pub fn is_chinese(&self) -> bool { self.word.chars().any(is_cjk) }
-    fn sentence_runs(&self, font: &'static str, strong: &'static str, underline: bool) -> Vec<Run> {
-        let [a, b, c] = &self.sentence;
-        vec![run(a, font), Run { underline, ..run(b, strong) }, run(c, font)]
-    }
     /// Whether the design has something to show.
     pub fn can(&self, design: &str) -> bool {
         match design {
-            "year" | "moons" => true,
+            "reading" => !self.note.words.is_empty() || !self.note.quotes.is_empty() || !self.note.seen.is_empty(),
             "bookshelf" => !self.shelf.is_empty() || !self.reading_now.title.is_empty(),
-            "stars" => self.night.len() > 1,
-            "quote" | "remember" => !self.word.is_empty() && !self.sentence[1].is_empty(),
-            _ => !self.word.is_empty(),
+            _ => true,
         }
     }
 }
@@ -112,16 +85,10 @@ impl Card {
 pub fn svg(design: &str, c: &Card, f: &Fonts) -> String {
     let mut p = Page { f, out: String::new() };
     match design {
-        "landscape" => landscape(&mut p, c),
-        "ipad" => ipad(&mut p, c),
-        "year" => year(&mut p, c),
-        "quote" => quote(&mut p, c),
-        "remember" => remember(&mut p, c),
-        "stars" => star_words(&mut p, c),
+        "reading" => return reading::svg(&c.note, c.notice.as_deref(), f),
         "moons" => moons(&mut p, c),
         "bookshelf" => bookshelf(&mut p, c),
-        "chinese" => chinese(&mut p, c),
-        _ => book_cover(&mut p, c),
+        _ => year(&mut p, c),
     }
     if let Some(n) = &c.notice {
         let w = f.width(n, "Inter-SemiBold", 28.0) + 48.0;
@@ -129,109 +96,6 @@ pub fn svg(design: &str, c: &Card, f: &Fonts) -> String {
         p.line(n, "Inter-SemiBold", 28.0, 28.0, W / 2.0, 19.0, W, Center, "#000");
     }
     format!(r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{W}" height="{H}" viewBox="0 0 {W} {H}"><rect width="{W}" height="{H}" fill="#000"/>{}</svg>"##, p.out)
-}
-
-fn book_cover(p: &mut Page, c: &Card) {
-    p.add(sunrise());
-    let under = !c.meaning.is_empty() || !c.reading.is_empty();
-    let h = if under { 380.0 } else { 330.0 };
-    p.add(format!(r##"<rect x="158" y="168" width="756" height="{}" fill="#000" stroke="#fff" stroke-width="2"/><rect x="168" y="178" width="736" height="{}" fill="#000" stroke="#fff" stroke-width="4"/>"##, h + 16.0, h - 4.0));
-    let meaning = p.f.block(&[run(&c.meaning, LIT_SB)], 660.0, 42.0, 32.0, 2, 1.25, true);
-    let most = if meaning.lines.len() > 1 { 140.0 } else { 176.0 };
-    let word = p.f.block(&[run(&c.word, "Playfair-Bold")], 660.0, most, 44.0, 1, 1.12, false);
-    let mut all = word.height();
-    if !c.reading.is_empty() { all += 59.0 }
-    if !c.meaning.is_empty() { all += 12.0 + meaning.height() }
-    let mut y = 176.0 + (h - all) / 2.0;
-    p.add(word.svg(p.f, W / 2.0, y, Center, "#fff", ""));
-    y += word.height();
-    if !c.reading.is_empty() {
-        p.line(&c.reading, LIT, 36.0, 28.0, W / 2.0, y + 14.0, 660.0, Center, "#fff");
-        y += 59.0;
-    }
-    if !c.meaning.is_empty() { p.add(meaning.svg(p.f, W / 2.0, y + 12.0, Center, "#fff", "")) }
-    let s = p.f.block(&c.sentence_runs(LIT_I, "Literata-BoldItalic", false), 852.0, 37.0, 32.0, 3, 1.42, true);
-    p.add(s.svg(p.f, W / 2.0, 1180.0 - s.height() / 2.0, Center, "#fff", ""));
-    p.line(&c.book.title, "Playfair-Bold", 42.0, 34.0, W / 2.0, 1276.0, 852.0, Center, "#fff");
-    p.line(&join(&[&c.book.author, &format!("{}% read", c.book.percent)]), LIT, 29.0, 28.0, W / 2.0, 1334.0, 852.0, Center, "#fff");
-}
-
-const HALO: &str = r##"stroke="#000" stroke-opacity=".45" stroke-width="10" stroke-linejoin="round" paint-order="stroke""##;
-
-fn landscape(p: &mut Page, c: &Card) {
-    p.add(format!(r##"<linearGradient id="sky" x1="0" x2="0" y1="0" y2="1"><stop offset=".25" stop-color="#050505"/><stop offset=".75" stop-color="#343434"/></linearGradient><rect width="{W}" height="{H}" fill="url(#sky)"/>{}{}{}"##, stars(c.seed, 150, 400.0), moon(c.book.percent as f32, 780.0, 240.0, 135.0), mountains(c.seed, 40.0, 1.0)));
-    let under = !c.meaning.is_empty() || !c.reading.is_empty();
-    let mut y = if under { 410.0 } else { 470.0 };
-    let word = p.f.block(&[run(&c.word, "Literata-Medium")], 920.0, if c.is_chinese() { 210.0 } else { 190.0 }, 48.0, 1, 1.15, false);
-    p.add(word.svg(p.f, 76.0, y, Left, "#fff", HALO));
-    y += word.height() + 6.0;
-    if !c.reading.is_empty() {
-        p.line(&c.reading, LIT, 40.0, 28.0, 76.0, y, 920.0, Left, "#fff");
-        y += 60.0;
-    }
-    if !c.meaning.is_empty() {
-        let m = p.f.block(&[run(&c.meaning, LIT_SB)], 920.0, 46.0, 34.0, 2, 1.25, true);
-        p.add(m.svg(p.f, 76.0, y, Left, "#fff", HALO));
-    }
-    let s = p.f.block(&c.sentence_runs(LIT_I, "Literata-BoldItalic", true), 920.0, 40.0, 34.0, 4, 1.5, true);
-    p.add(s.svg(p.f, 76.0, 1190.0 - s.height() / 2.0, Left, "#fff", HALO));
-    p.line(&join(&[&c.book.title, &c.book.author]), LIT_SB, 32.0, 28.0, 76.0, 1352.0, 780.0, Left, "#fff");
-    p.line(&format!("{}%", c.book.percent), LIT_SB, 32.0, 28.0, 996.0, 1352.0, 120.0, Right, "#fff");
-}
-
-fn rows(p: &mut Page, list: &[(String, String)], x: f32, mut y: f32, width: f32) {
-    for (a, b) in list {
-        let room = p.f.width(b, INTER, 33.0).min(width * 0.55);
-        p.line(a, INTER_B, 33.0, 28.0, x, y + 11.0, width - room - 20.0, Left, "#fff");
-        p.line(b, INTER, 33.0, 28.0, x + width, y + 11.0, width * 0.55, Right, "#fff");
-        y += 64.0;
-    }
-}
-
-fn ipad(p: &mut Page, c: &Card) {
-    p.add(mountains(c.seed, -400.0, 0.62));
-    p.add(r##"<rect x="56" y="64" width="960" height="560" rx="52" fill="#fff"/>"##);
-    let word = p.f.block(&[run(&c.word, INTER_B)], 872.0, 150.0, 44.0, 1, 1.15, false);
-    p.add(word.svg(p.f, 100.0, 100.0, Left, "#000", ""));
-    let mut y = 100.0 + word.height();
-    if !c.reading.is_empty() {
-        p.line(&c.reading, INTER, 38.0, 28.0, 100.0, y + 4.0, 872.0, Left, "#000");
-        y += 56.0;
-    }
-    if !c.meaning.is_empty() {
-        let m = p.f.block(&[run(&c.meaning, "Inter-SemiBold")], 872.0, 44.0, 34.0, 2, 1.25, true);
-        p.add(m.svg(p.f, 100.0, y + 8.0, Left, "#000", ""));
-        y += m.height() + 8.0;
-    }
-    let room = ((584.0 - y - 16.0) / (34.0 * 1.45)).floor().clamp(1.0, 4.0) as usize;
-    let s = p.f.block(&c.sentence_runs(INTER, INTER_B, false), 872.0, 37.0, 30.0, room, 1.45, true);
-    p.add(s.svg(p.f, 100.0, 584.0 - s.height(), Left, "#000", ""));
-
-    let card = |x: f32, y: f32, w: f32, h: f32| format!(r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="52" fill="#1a1a1a" stroke="#666" stroke-width="2"/>"##);
-    p.add(card(57.0, 661.0, 462.0, 722.0));
-    let t = p.f.block(&[run(&c.book.title, INTER_B)], 374.0, 42.0, 34.0, 2, 1.2, false);
-    p.add(t.svg(p.f, 100.0, 1212.0 - t.height(), Left, "#fff", ""));
-    p.line(&c.book.author, INTER, 30.0, 28.0, 100.0, 1218.0, 374.0, Left, "#fff");
-    p.add(format!(r##"<rect x="100" y="1280" width="374" height="14" rx="7" fill="#555"/><rect x="100" y="1280" width="{:.0}" height="14" rx="7" fill="#fff"/>"##, 374.0 * (c.book.percent.max(4) as f32) / 100.0));
-    p.line(&format!("{}% read", c.book.percent), INTER, 30.0, 28.0, 100.0, 1304.0, 374.0, Left, "#fff");
-
-    let both = !c.others.is_empty() && !c.repeated.is_empty();
-    let seen: Vec<_> = c.others.iter().take(if both { 4 } else { 9 }).cloned().collect();
-    let again: Vec<_> = c.repeated.iter().take(if both { 3 } else { 9 }).map(|(w, n)| (w.clone(), format!("{n} times"))).collect();
-    let mut side = |y: f32, h: f32, title: &str, list: &[(String, String)]| {
-        p.add(card(553.0, y + 1.0, 462.0, h - 2.0));
-        p.line(title, INTER_B, 33.0, 28.0, 596.0, y + 36.0, 374.0, Left, "#fff");
-        rows(p, list, 596.0, y + 90.0, 374.0);
-    };
-    match (seen.is_empty(), again.is_empty()) {
-        (false, false) => {
-            side(660.0, 368.0, "Also from this book", &seen);
-            side(1064.0, 320.0, "Looked up again", &again);
-        }
-        (false, true) => side(660.0, 724.0, "Also from this book", &seen),
-        (true, false) => side(660.0, 724.0, "Looked up again", &again),
-        (true, true) => side(660.0, 724.0, &c.year.label, &[("Words".into(), c.year.words.to_string()), ("Learned".into(), c.year.learned.to_string()), ("Minutes read".into(), c.year.minutes.to_string()), ("Finished".into(), c.year.finished.to_string())]),
-    }
 }
 
 fn year(p: &mut Page, c: &Card) {
@@ -262,72 +126,10 @@ fn now_reading(p: &mut Page, b: &Book, y: f32) {
     if b.title.is_empty() { return }
     p.line("Reading now", LIT, 30.0, 28.0, 76.0, y, 920.0, Left, "#ccc");
     p.line(&b.title, LIT_SB, 46.0, 38.0, 76.0, y + 40.0, 920.0, Left, "#fff");
-    p.line(&join(&[&b.author, &format!("{}% read", b.percent)]), LIT, 32.0, 28.0, 76.0, y + 100.0, 920.0, Left, "#fff");
-}
-
-fn quote(p: &mut Page, c: &Card) {
-    p.add(r##"<text x="76" y="400" font-family="Playfair-Medium" font-size="420" fill="#2b2b2b">“</text><rect x="96" y="1190" width="120" height="6" fill="#fff"/>"##);
-    let q = p.f.block(&c.sentence_runs("Playfair-Medium", "Playfair-ExtraBoldItalic", true), 880.0, 132.0, 50.0, 14, 1.14, false);
-    // As large as it goes while it still ends above the line.
-    let mut q = q;
-    let mut size = q.size;
-    while q.height() > 890.0 && size > 50.0 {
-        size -= 3.0;
-        q = p.f.block(&c.sentence_runs("Playfair-Medium", "Playfair-ExtraBoldItalic", true), 880.0, size, 50.0, 17, 1.16, false);
-    }
-    p.add(q.svg(p.f, 96.0, 250.0, Left, "#fff", ""));
-    p.line(&c.book.title, LIT_SB, 40.0, 34.0, 96.0, 1226.0, 880.0, Left, "#fff");
-    p.line(&c.book.author, LIT, 32.0, 28.0, 96.0, 1282.0, 880.0, Left, "#bbb");
+    p.line(&if b.author.is_empty() { format!("{}% read", b.percent) } else { format!("{}, {}% read", b.author, b.percent) }, LIT, 32.0, 28.0, 76.0, y + 100.0, 920.0, Left, "#fff");
 }
 
 /// "v · · · · · · n"
-fn hint(word: &str) -> String {
-    let all: Vec<char> = word.chars().collect();
-    match all.len() {
-        0 => String::new(),
-        1 | 2 => all.iter().map(|_| "·").collect::<Vec<_>>().join(" "),
-        n if is_cjk(all[0]) => format!("{} {}", all[0], vec!["·"; n - 1].join(" ")),
-        n => format!("{} {} {}", all[0], vec!["·"; (n - 2).min(16)].join(" "), all[n - 1]),
-    }
-}
-
-fn remember(p: &mut Page, c: &Card) {
-    p.add(stars(8, 90, 500.0) + &moon(100.0, 536.0, 330.0, 150.0) + &mountains(77, 420.0, 0.7));
-    p.line("Do you remember?", LIT, 36.0, 30.0, W / 2.0, 566.0, 880.0, Center, "#ccc");
-    // The gap is as wide for every word, and stays in one piece.
-    let [a, _, z] = &c.sentence;
-    let gap = "_".repeat(6);
-    let runs = [run(a, "Literata-Medium"), run(&gap, "Literata-Medium"), run(z, "Literata-Medium")];
-    let mut size = 74.0;
-    let mut s = p.f.block(&runs, 880.0, size, 40.0, 12, 1.32, true);
-    while s.height() > 560.0 && size > 40.0 {
-        size -= 2.0;
-        s = p.f.block(&runs, 880.0, size, 40.0, 12, 1.32, true);
-    }
-    p.add(s.svg(p.f, W / 2.0, 640.0, Center, "#fff", ""));
-    p.line(&hint(&c.sentence[1]), LIT_SB, 36.0, 28.0, W / 2.0, 1340.0, 880.0, Center, "#fff");
-}
-
-fn star_words(p: &mut Page, c: &Card) {
-    let at = [[250.0, 330.0], [560.0, 210.0], [740.0, 420.0], [610.0, 560.0], [250.0, 640.0], [480.0, 780.0], [740.0, 720.0], [700.0, 950.0], [380.0, 1000.0], [150.0, 860.0], [540.0, 1130.0]];
-    let links = [(0, 1), (1, 2), (2, 3), (3, 0), (3, 5), (4, 5), (5, 6), (5, 8), (8, 9), (6, 7), (7, 10), (8, 10)];
-    let words: Vec<&String> = c.night.iter().take(at.len()).collect();
-    p.add(stars(c.seed | 1, 330, H));
-    for (a, b) in links {
-        if a < words.len() && b < words.len() {
-            p.add(format!(r##"<path d="M{} {}L{} {}" stroke="#777" stroke-width="2"/>"##, at[a][0], at[a][1], at[b][0], at[b][1]));
-        }
-    }
-    for (i, w) in words.iter().enumerate() {
-        let ([x, y], r) = (at[i], if i == 0 { 17.0 } else { 10.0 });
-        p.add(format!(r##"<circle cx="{x}" cy="{y}" r="{}" fill="#fff" opacity=".12"/><circle cx="{x}" cy="{y}" r="{r}" fill="#fff"/>"##, r * 3.0));
-        let (font, size) = if i == 0 { (LIT_B, 54.0) } else { ("Literata-Medium", 38.0) };
-        let b = p.f.block(&[run(w, font)], W - x - 60.0, size, 28.0, 1, 1.25, false);
-        p.add(b.svg(p.f, x + 32.0, y - b.step / 2.0, Left, "#fff", r##"stroke="#000" stroke-width="9" stroke-linejoin="round" paint-order="stroke""##));
-    }
-    p.line(&c.night_label, PLAY, 60.0, 44.0, 76.0, 1262.0, 920.0, Left, "#fff");
-    p.line(&join(&[&plural(c.night_count, "word", "words"), &c.night_book]), LIT, 32.0, 28.0, 76.0, 1342.0, 920.0, Left, "#ccc");
-}
 
 fn moons(p: &mut Page, c: &Card) {
     let m = &c.month;
@@ -375,43 +177,3 @@ fn bookshelf(p: &mut Page, c: &Card) {
     }
 }
 
-fn chinese(p: &mut Page, c: &Card) {
-    p.add(r##"<rect width="1072" height="1448" fill="#f2f2f2"/><circle cx="330" cy="470" r="250" fill="#111"/>"##);
-    for i in 0..3 {
-        let k = i as f32;
-        p.add(format!(r##"<path d="M0 {}C200 {} 380 {} 560 {}S900 {} 1072 {}V1448H0Z" fill="{}"/>"##, 1120.0 + k * 110.0, 1020.0 + k * 120.0, 1160.0 + k * 90.0, 1080.0 + k * 110.0, 1040.0 + k * 120.0, 1120.0 + k * 100.0, grey(190.0 - k * 60.0)));
-    }
-    // Characters one under the other, columns from right to left. Written one by one: the marks
-    // that would have to turn are turned here.
-    let mut column = |text: &[char], x: f32, top: f32, size: f32, step: f32, fill: &str, bold: bool| {
-        for (i, ch) in text.iter().enumerate() {
-            let y = top + i as f32 * step;
-            let edge = if bold { format!(r##"stroke="{fill}" stroke-width="{:.1}""##, size / 48.0) } else { String::new() };
-            let (dx, dy) = if "，。、".contains(*ch) { (size * 0.55, -size * 0.5) } else { (0.0, 0.0) };
-            let turn = if "…—（）《》「」".contains(*ch) { format!(r#"transform="rotate(90 {x} {})""#, y + size / 2.0) } else { String::new() };
-            p.add(format!(r##"<text x="{}" y="{}" font-family="Literata-Regular" font-size="{size}" fill="{fill}" text-anchor="middle" {edge} {turn}>{}</text>"##, x + dx, y + size * 0.88 + dy, escape(&ch.to_string())));
-        }
-    };
-    let word: Vec<char> = c.word.chars().take(6).collect();
-    let size = if word.len() <= 2 { 270.0 } else { 590.0 / word.len() as f32 };
-    column(&word, 952.0 - size / 2.0, 110.0, size, size * 1.02, "#000", true);
-    let s: Vec<char> = c.sentence.concat().chars().filter(|c| !c.is_whitespace()).collect();
-    let (each, size) = if s.len() <= 21 { (7, 48.0) } else { (9, 38.0) };
-    let columns: Vec<&[char]> = s.chunks(each).take(5).collect();
-    let (gap, step) = (size * 1.75, size * 1.12);
-    let right = 330.0 + (columns.len() as f32 - 1.0) * gap / 2.0;
-    for (i, col) in columns.iter().enumerate() {
-        column(col, right - i as f32 * gap, 470.0 - each as f32 * step / 2.0, size, step, "#fff", false);
-    }
-    let mut y = 740.0;
-    if !c.reading.is_empty() {
-        p.line(&c.reading, LIT, 42.0, 30.0, 952.0, y, 800.0, Right, "#000");
-        y += 62.0;
-    }
-    if !c.meaning.is_empty() {
-        let m = p.f.block(&[run(&c.meaning, LIT_B)], 800.0, 50.0, 36.0, 2, 1.25, true);
-        p.add(m.svg(p.f, 952.0, y, Right, "#000", ""));
-        y += m.height() + 10.0;
-    }
-    p.line(&c.book.title, LIT, 32.0, 28.0, 952.0, y.max(900.0), 800.0, Right, "#444");
-}

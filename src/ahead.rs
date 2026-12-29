@@ -1,6 +1,6 @@
 //! The words that come next: when to ask Felix for them, what is sent, and what was prepared.
 //! `state/ahead-<book>` holds what Felix answered: "ahead <from> <to>", then its words, best first.
-use crate::book::{self, Lang, Reading, hex};
+use crate::book::{self, Reading, hex};
 use crate::data::{self, Place};
 use std::collections::HashSet;
 use std::fs;
@@ -20,7 +20,7 @@ pub fn unhex(s: &str) -> String {
     String::from_utf8((0..s.len()).step_by(2).filter_map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()).unwrap_or_default()
 }
 pub fn lines(p: &Place, name: &str) -> Vec<String> { fs::read_to_string(p.state(name)).unwrap_or_default().lines().map(String::from).collect() }
-fn save(p: &Place, name: &str, l: &[String]) -> Result<(), String> {
+pub fn save(p: &Place, name: &str, l: &[String]) -> Result<(), String> {
     let part = p.state(&format!("{name}.part"));
     fs::write(&part, l.iter().map(|x| format!("{x}\n")).collect::<String>()).and_then(|_| fs::rename(&part, p.state(name))).map_err(|e| e.to_string())
 }

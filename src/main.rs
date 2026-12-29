@@ -10,6 +10,7 @@ mod kindle;
 mod mobi;
 mod page;
 mod photo;
+mod reading;
 mod samples;
 #[cfg(all(target_os = "linux", target_arch = "arm"))]
 mod screen;
@@ -26,7 +27,7 @@ fn main() {
         Some("draw") => turn::draw(&data::Place::from_env(), args.get(1).is_some_and(|a| a == "next"), &chinese()).map(|n| println!("{n}")),
         Some("thumbs") if args.len() == 2 => { let p = data::Place::from_env(); thumbs(&p, &settings::Settings::read(&p.settings()), Path::new(&args[1])).map(|_| ()) }
         #[cfg(all(target_os = "linux", target_arch = "arm"))]
-        Some("page") => screen::show(),
+        Some("page") => { turn::choose_once(&data::Place::from_env()); screen::show() }
         #[cfg(target_os = "linux")]
         Some("watch") => kindle::watch(),
         #[cfg(target_os = "linux")]
@@ -74,13 +75,14 @@ fn chinese() -> Vec<String> {
 /// The small pictures of the page.
 fn thumbs(p: &data::Place, s: &settings::Settings, to: &Path) -> Result<std::collections::HashSet<String>, String> {
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
-    let cards = turn::cards(p, s, true);
-    let fonts = text::Fonts::new(&if cards.iter().any(|c| turn::needs_chinese(&c.1)) { chinese() } else { vec![] });
+    let c = turn::card(p, s, true);
+    let own = chinese();
+    let fonts = text::Fonts::new(turn::needs_chinese(&c).then_some(&own[..]));
     let (w, h) = page::THUMB;
     let mut empty = std::collections::HashSet::new();
-    for (d, c) in &cards {
+    for d in designs::NAMES {
         if !c.can(d) { empty.insert(d.to_string()); continue }
-        draw::save(&draw::pixels(&designs::svg(d, c, &fonts), &fonts, w, h)?, w, h, &to.join(format!("{d}.png")))?;
+        draw::save(&draw::pixels(&designs::svg(d, &c, &fonts), &fonts, w, h)?, w, h, &to.join(format!("{d}.png")))?;
     }
     for n in data::photos(p) {
         let file = to.join(format!("photo-{n}.png"));
@@ -96,8 +98,8 @@ fn preview(args: &[String]) -> Result<(), String> {
     let p = data::Place::from_env();
     let s = settings::Settings::read(&p.settings());
     let empty = thumbs(&p, &s, &folder.join("thumbs"))?;
-    let fonts = text::Fonts::new(&chinese());
-    let facts = page::Facts { photos: data::photos(&p), empty, next: "landscape".into(), version: "7".into(), blocked: true, ssh: Some(String::new()), sync: "Last sync 06:54".into(), busy: false };
+    let fonts = text::Fonts::new(Some(&chinese()));
+    let facts = page::Facts { photos: data::photos(&p), empty, next: "reading".into(), version: "7".into(), blocked: true, ssh: Some(String::new()), sync: "Last sync 06:54".into(), busy: false };
     for (name, view) in [("designs", page::View::Designs), ("photos", page::View::Photos(0))] {
         draw::save(&draw::pixels(&page::draw(&s, &facts, view, &folder.join("thumbs"), &fonts).svg, &fonts, turn::W, turn::H)?, turn::W, turn::H, &folder.join(format!("page-{name}.png")))?;
     }
@@ -107,10 +109,10 @@ fn preview(args: &[String]) -> Result<(), String> {
 fn samples(args: &[String]) -> Result<(), String> {
     let folder = Path::new(args.first().ok_or("which folder?")?);
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    let fonts = text::Fonts::new(&args[1..]);
+    let fonts = text::Fonts::new(Some(&args[1..]));
     for (name, card) in samples::all() {
         for d in designs::NAMES {
-            if !card.can(d) || (d == "chinese") != (name == "chinese") && d == "chinese" { continue }
+            if !card.can(d) { continue }
             let start = std::time::Instant::now();
             let svg = designs::svg(d, &card, &fonts);
             let grey = draw::pixels(&svg, &fonts, 1072, 1448).map_err(|e| format!("{d} {name}: {e}"))?;
