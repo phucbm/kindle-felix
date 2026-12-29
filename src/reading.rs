@@ -29,6 +29,8 @@ pub struct Note {
     pub cost: String,
     /// The line at the very end.
     pub sign: String,
+    /// When this was drawn: "2027/01/02 20:15".
+    pub updated: String,
 }
 
 const INK: &str = "#000";
@@ -127,6 +129,9 @@ pub fn gather(p: &Place, all: &data::All, stay: bool, f: &Fonts) -> Note {
         if r.lang.has_words() { n.words = ahead::coming(p, &mut r, 8, |w| fits(w, f)) }
         n.brief = ahead::told(p, &mut r);
     }
+    let day = p.zone.day(p.now);
+    let ((y, m, d), minute) = (crate::days::date(day), (p.now - p.zone.start(day)) / 60);
+    n.updated = format!("{y}/{m:02}/{d:02} {:02}:{:02}", minute / 60, minute % 60);
     for l in ahead::lines(p, "answer") {
         if let Some(c) = l.strip_prefix("cost ").filter(|c| c.len() < 9 && c.parse::<f32>().is_ok()) { n.cost = c.into() }
         if let Some(t) = l.strip_prefix("sign ") { n.sign = t.chars().take(40).collect() }
@@ -224,13 +229,14 @@ type Lines = Vec<Vec<Run>>;
 fn beside(t: &str, room: f32, sizes: &[(f32, f32, usize)], f: &Fonts) -> Option<(Lines, f32, f32)> {
     sizes.iter().find_map(|(size, step, most)| whole(t, room, *size, 1.2, f).filter(|l| l.len() <= *most).map(|l| (l, *size, *step)))
 }
-fn book_size(i: usize, title: &str) -> (f32, f32) { if i == 0 { (124.0, 262.0) } else { (78.0 + (seed(title) % 3) as f32 * 4.0, 212.0 + (seed(title) / 3 % 6) as f32 * 4.0) } }
+/// All books are of one size.
+const BOOK: (f32, f32) = (96.0, 244.0);
 /// The last book but one leans on the last: how much room that takes.
-fn lean(books: &[(String, u32)]) -> f32 { if books.len() > 2 { book_size(1, &books[1].0).1.min(book_size(2, &books[2].0).1) * 0.0875 + 2.0 } else { 0.0 } }
+fn lean(books: &[(String, u32)]) -> f32 { if books.len() > 2 { BOOK.1 * 0.0875 + 2.0 } else { 0.0 } }
 /// Where the first book stands: they stand at the right edge.
 fn shelf_left(books: &[(String, u32)]) -> f32 {
     if books.is_empty() { return RIGHT_EDGE + 30.0 }
-    1017.0 - books.iter().take(3).enumerate().map(|(i, b)| book_size(i, &b.0).0 + 5.0).sum::<f32>() - lean(books) - if books.len() > 2 { 8.0 } else { 0.0 }
+    1017.0 - books.len().min(3) as f32 * (BOOK.0 + 5.0) - lean(books) - if books.len() > 2 { 8.0 } else { 0.0 }
 }
 const LATELY_LINES: usize = 4;
 /// The foot always stands at the bottom, as high as its lines need.
@@ -304,14 +310,14 @@ impl Pen<'_> {
 
     fn shelf(&mut self, books: &[(String, u32)]) {
         const FLOOR: f32 = 318.0;
-        // The one being read is the thickest and highest; those before it stand at the edge.
+        // The one being read first; they stand at the edge.
         let n = books.len().min(3);
         let gap = lean(books);
         let mut x = shelf_left(books);
         for (i, (title, percent)) in books.iter().take(3).enumerate() {
             // A book looks the same as long as it is there.
             let own = seed(title);
-            let ((wide, high), look) = (book_size(i, title), if i == 0 { 2 } else { own / 24 % 3 });
+            let ((wide, high), look) = (BOOK, own / 24 % 3);
             let (y, foot) = (FLOOR - high, FLOOR - 52.0);
             // The middle one leans on the last.
             let leans = i == 1 && n > 2;
@@ -330,13 +336,13 @@ impl Pen<'_> {
             let mut bands = vec![foot, y + 14.0];
             if look == 2 { bands.extend([y + 21.0, foot - 7.0]) }
             for b in bands { self.line([x + 2.0, b, x + wide - 2.0, b], 1.2, 2.4, INK) }
-            let from = if i == 0 { if title.chars().count() > 9 { 40.0 } else { 64.0 } } else if title.chars().count() > 6 { 29.0 } else { 38.0 };
-            let b = self.f.block(&hand(self.f, title, true), high - 92.0, from, 26.0, 2, 1.1, true);
+            let from = if title.chars().count() > 6 { 33.0 } else { 44.0 };
+            let b = self.f.block(&hand(self.f, title, true), high - 100.0, from, 26.0, 2, 1.1, true);
             let inside = b.svg(self.f, 0.0, -b.height() / 2.0, Left, INK, "");
             let turn = 90.0 + self.r();
             self.out += &format!(r##"<g transform="translate({} {}) rotate({turn:.1})">{inside}</g>"##, x + wide / 2.0, y + 30.0);
             let p = hand(self.f, &format!("{percent}%"), true);
-            self.write(&p, if i == 0 { 36.0 } else { 30.0 }, 26.0, x + wide / 2.0, FLOOR - if i == 0 { 50.0 } else { 46.0 }, wide, Center, INK);
+            self.write(&p, 32.0, 26.0, x + wide / 2.0, FLOOR - 47.0, wide, Center, INK);
             self.out += "</g>";
             x += wide + 5.0 + if leans { gap } else if i == 0 && n > 2 { 8.0 } else { 0.0 };
         }
@@ -397,7 +403,7 @@ impl Pen<'_> {
 
 pub fn svg(n: &Note, notice: Option<&str>, f: &Fonts) -> String {
     // From what is on it: the same picture again is the same to the last dot.
-    let mut p = Pen { f, n: seed(&format!("{n:?}")), out: format!(r##"<rect width="{W}" height="{H}" fill="#fff"/>"##) };
+    let mut p = Pen { f, n: seed(&format!("{:?}", Note { updated: String::new(), ..n.clone() })), out: format!(r##"<rect width="{W}" height="{H}" fill="#fff"/>"##) };
     p.top(n);
     p.shelf(&n.books);
     let foot = foot(n.seen.len());
@@ -427,10 +433,12 @@ pub fn svg(n: &Note, notice: Option<&str>, f: &Fonts) -> String {
         p.text("Looked up lately", true, 33.0, LEFT_EDGE, foot + 14.0, 600.0, INK);
         p.lately(&n.seen, foot + 68.0, ROW);
     }
-    // One small line: that nothing came for days, or what the AI cost.
-    let small = notice.map(String::from).or_else(|| (!n.cost.is_empty()).then(|| format!("AI ${} this month", n.cost)));
-    if let Some(t) = small { p.write(&hand(f, &t, false), 23.0, 23.0, RIGHT_EDGE, if n.seen.is_empty() { 1405.0 } else { foot + 24.0 }, 330.0, Right, SOFT); }
-    if !n.sign.is_empty() { p.write(&hand(f, &n.sign, false), 21.0, 21.0, W as f32 / 2.0, 1407.0, 340.0, Center, SOFT); }
+    if let Some(t) = notice { p.write(&hand(f, t, false), 23.0, 23.0, RIGHT_EDGE, if n.seen.is_empty() { 1366.0 } else { foot + 24.0 }, 330.0, Right, SOFT); }
+    // The very last line: whose it is, what the AI cost, and when this was drawn.
+    if !n.sign.is_empty() { p.write(&hand(f, &n.sign, false), 21.0, 21.0, LEFT_EDGE, 1407.0, 340.0, Left, SOFT); }
+    let cost = (!n.cost.is_empty()).then(|| format!("AI ${} this month", n.cost));
+    let small = match (cost, n.updated.as_str()) { (Some(c), "") => c, (Some(c), u) => format!("{c} (last update {u})"), (None, "") => String::new(), (None, u) => format!("Last update {u}") };
+    if !small.is_empty() { p.write(&hand(f, &small, false), 21.0, 21.0, RIGHT_EDGE, 1407.0, 600.0, Right, SOFT); }
     format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">{}</svg>"##, p.out)
 }
 
@@ -497,6 +505,7 @@ mod tests {
         let many = names(&a).len();
         assert!(many > 4 && names(&a)[..3] == ["mine", "n15", "n14"], "of this book first, then the newest");
         assert_eq!((a.cost.as_str(), a.sign.as_str()), ("0.08", "example.test"));
+        assert!(a.updated.starts_with("2027/01/") && a.updated.len() == 16, "{}", a.updated);
         let t = a.top.clone().unwrap();
         assert_eq!((t.book.as_str(), t.author.as_str(), t.text.starts_with("The")), ("A Book", "Jane Doe", true));
         shown(&p, &a);
